@@ -1,0 +1,9 @@
+node_modules
+dist
+.git
+.gitignore
+*.log
+.env
+.env.local
+npm-install*.log
+server-smoke*.log
