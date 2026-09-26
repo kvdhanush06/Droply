@@ -10,6 +10,8 @@ export interface ServerPublicConfig {
   iceServers: IceServerConfig[];
   maxRoomPeers: number;
   roomTtlSeconds: number;
+  /** True when GET /api/turn-credentials serves short-lived TURN credentials. */
+  turnEphemeral: boolean;
 }
 
 /** Messages accepted by the signaling server (client -> server). */

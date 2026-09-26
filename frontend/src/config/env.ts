@@ -10,6 +10,7 @@ const FALLBACK_CONFIG: ServerPublicConfig = {
   iceServers: FALLBACK_ICE_SERVERS,
   maxRoomPeers: 4,
   roomTtlSeconds: 1800,
+  turnEphemeral: false,
 };
 
 let cached: Promise<ServerPublicConfig> | null = null;
@@ -36,16 +37,42 @@ function sanitizeIceServers(raw: unknown): IceServerConfig[] {
   return servers.length > 0 ? servers : FALLBACK_ICE_SERVERS;
 }
 
+/**
+ * Exchanges the long-lived turnEphemeral flag for short-lived TURN
+ * credentials (coturn REST scheme). Credentials are fetched once per page
+ * load; a refresh on the same URL would need a reload after their TTL, which
+ * comfortably exceeds a normal room session.
+ */
+async function loadEphemeralTurnServers(): Promise<IceServerConfig[]> {
+  const res = await fetch('/api/turn-credentials', { headers: { Accept: 'application/json' } });
+  if (!res.ok) return [];
+  const data = (await res.json()) as Record<string, unknown>;
+  return sanitizeIceServers(data.iceServers);
+}
+
 export async function loadServerConfig(): Promise<ServerPublicConfig> {
   cached ??= fetch('/api/config', { headers: { Accept: 'application/json' } })
     .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`config ${res.status}`))))
-    .then((data: unknown) => {
+    .then(async (data: unknown) => {
       const record = (data ?? {}) as Record<string, unknown>;
+      const iceServers = sanitizeIceServers(record.iceServers);
+      const turnEphemeral = record.turnEphemeral === true;
+      if (turnEphemeral) {
+        // Ephemeral credentials supersede any static TURN entry; STUN stays.
+        const ephemeral = await loadEphemeralTurnServers().catch(() => []);
+        if (ephemeral.length > 0) {
+          const stunOnly = iceServers.filter((server) =>
+            typeof server.urls === 'string' ? server.urls.startsWith('stun:') : server.urls.every((u) => u.startsWith('stun:')),
+          );
+          iceServers.splice(0, iceServers.length, ...stunOnly, ...ephemeral);
+        }
+      }
       return {
-        iceServers: sanitizeIceServers(record.iceServers),
+        iceServers,
         maxRoomPeers: typeof record.maxRoomPeers === 'number' ? record.maxRoomPeers : FALLBACK_CONFIG.maxRoomPeers,
         roomTtlSeconds:
           typeof record.roomTtlSeconds === 'number' ? record.roomTtlSeconds : FALLBACK_CONFIG.roomTtlSeconds,
+        turnEphemeral,
       } satisfies ServerPublicConfig;
     })
     .catch(() => FALLBACK_CONFIG);

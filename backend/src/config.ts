@@ -37,6 +37,14 @@ export interface AppConfig {
   iceServers: IceServerConfig[];
   staticDir: string;
   trustProxy: boolean;
+  /** TURN URLs from TURN_URLS (validated), regardless of credential mode. */
+  turnUrls: string[];
+  /** Shared secret for the coturn REST ephemeral-credential scheme. */
+  turnSecret: string | null;
+  /** Lifetime of one ephemeral TURN credential. */
+  turnCredentialTtlSeconds: number;
+  /** Send Strict-Transport-Security on every response. */
+  hstsEnabled: boolean;
 }
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -134,6 +142,10 @@ const envSchema = z.object({
   TURN_URLS: listSetting,
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
+  /** Shared secret enabling GET /api/turn-credentials (coturn REST scheme). */
+  TURN_SECRET: z.string().optional(),
+  TURN_CREDENTIAL_TTL_SECONDS: intSetting(60, 86400),
+  ENABLE_HSTS: z.string().optional(),
   STATIC_DIR: z.string().optional(),
   TRUST_PROXY: z.string().optional(),
 });
@@ -144,7 +156,7 @@ function buildIceServers(
   username: string | undefined,
   credential: string | undefined,
   warn: (msg: string) => void,
-): IceServerConfig[] {
+): { iceServers: IceServerConfig[]; turnUrls: string[] } {
   const servers: IceServerConfig[] = [];
 
   const validatedStun: string[] = [];
@@ -170,11 +182,14 @@ function buildIceServers(
   if (validatedTurn.length > 0) {
     if (username && username.length > 0 && credential && credential.length > 0) {
       servers.push({ urls: validatedTurn, username, credential });
-    } else {
-      warn('TURN_URLS is set but TURN_USERNAME/TURN_CREDENTIAL are missing; the TURN entry was ignored.');
+    }
+    // Without static credentials the TURN entry is only surfaced through the
+    // ephemeral-credential endpoint (needs TURN_SECRET); warn otherwise.
+    if ((!username || username.length === 0 || !credential || credential.length === 0)) {
+      warn('TURN_URLS is set without TURN_USERNAME/TURN_CREDENTIAL; TURN is only usable via the ephemeral-credential endpoint (TURN_SECRET).');
     }
   }
-  return servers;
+  return { iceServers: servers, turnUrls: validatedTurn };
 }
 
 export function loadConfig(
@@ -208,6 +223,8 @@ export function loadConfig(
     allowedOrigins.push(origin);
   }
 
+  const ice = buildIceServers(e.STUN_SERVERS, e.TURN_URLS, e.TURN_USERNAME, e.TURN_CREDENTIAL, warn);
+
   return {
     env: nodeEnv,
     port: port ?? 3000,
@@ -229,7 +246,11 @@ export function loadConfig(
       roomJoinsPerMinute: e.RATE_LIMIT_ROOM_JOINS_PER_MINUTE ?? 60,
       messagesPerSecond: e.RATE_LIMIT_MESSAGES_PER_SECOND ?? 30,
     },
-    iceServers: buildIceServers(e.STUN_SERVERS, e.TURN_URLS, e.TURN_USERNAME, e.TURN_CREDENTIAL, warn),
+    iceServers: ice.iceServers,
+    turnUrls: ice.turnUrls,
+    turnSecret: e.TURN_SECRET && e.TURN_SECRET.trim().length > 0 ? e.TURN_SECRET.trim() : null,
+    turnCredentialTtlSeconds: e.TURN_CREDENTIAL_TTL_SECONDS ?? 600,
+    hstsEnabled: boolSetting('ENABLE_HSTS', false).parse(e.ENABLE_HSTS),
     staticDir: e.STATIC_DIR?.trim() || path.resolve(moduleDir, '../../frontend/dist'),
     trustProxy: boolSetting('TRUST_PROXY', false).parse(e.TRUST_PROXY),
   };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X, RotateCcw, Activity } from 'lucide-react';
+import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X, RotateCcw, Activity, ShieldCheck } from 'lucide-react';
 import { RoomCountdown } from '../components/RoomCountdown';
 import { ConnectionDiagnosticsPanel } from '../components/ConnectionDiagnosticsPanel';
 import { MAX_CONCURRENT_TRANSFERS } from '../services/transfer/constants';
@@ -430,6 +430,15 @@ export function RoomPage() {
           </h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <StatusBadge status={snapshot.status} />
+            {ready && (
+              <span
+                className="hint"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}"encryption-status"
+                title="All file and text data travels over a DTLS-encrypted WebRTC connection; the server only relays connection setup."
+              >
+                <ShieldCheck size={13} aria-hidden color="var(--success)" /> Encrypted link
+              </span>
+            )}
             <RoomCountdown expiresAt={snapshot.expiresAt} />
           </div>
         </div>

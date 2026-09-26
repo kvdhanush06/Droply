@@ -208,6 +208,11 @@ export function parseClientMessage(
 ):
   | { ok: true; message: ValidClientMessage }
   | { ok: false; code: ErrorCode; message: string } {
+  if (typeof raw !== 'string') {
+    // The wire layer should only ever deliver text frames, but a hostile
+    // caller must get a typed error instead of a TypeError from below.
+    return { ok: false, code: 'MALFORMED_MESSAGE', message: 'Signaling message must be text.' };
+  }
   if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
     return { ok: false, code: 'MESSAGE_TOO_LARGE', message: 'Signaling message exceeds the size limit.' };
   }

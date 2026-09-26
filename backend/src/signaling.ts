@@ -12,6 +12,7 @@ import {
   type ValidClientMessage,
 } from './protocol.js';
 import { KeyedRateLimiter, TokenBucket } from './rateLimit.js';
+import { clientIp } from './clientIp.js';
 
 const WS_OPEN = 1;
 
@@ -31,16 +32,6 @@ export interface SignalingOptions {
   config: AppConfig;
   rooms: RoomManager;
   logger: Logger;
-}
-
-function clientIp(req: IncomingMessage, trustProxy: boolean): string {
-  if (trustProxy) {
-    const forwarded = req.headers['x-forwarded-for'];
-    if (typeof forwarded === 'string' && forwarded.length > 0) {
-      return forwarded.split(',')[0]!.trim();
-    }
-  }
-  return req.socket.remoteAddress ?? 'unknown';
 }
 
 /**

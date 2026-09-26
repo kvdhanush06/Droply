@@ -1,9 +1,12 @@
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+import { createHmac, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import type { AppConfig } from './config.js';
 import type { Logger } from './logger.js';
+import { clientIp } from './clientIp.js';
+import { KeyedRateLimiter } from './rateLimit.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -27,7 +30,12 @@ const MIME_TYPES: Record<string, string> = {
 /** Cache-busted Vite assets live under /assets and may be cached forever. */
 const IMMUTABLE_PREFIX = '/assets/';
 
-function setSecurityHeaders(res: http.ServerResponse): void {
+function setSecurityHeaders(res: http.ServerResponse, hstsEnabled: boolean): void {
+  if (hstsEnabled) {
+    // TLS is expected to terminate at the operator's reverse proxy; this
+    // header only makes sense when every request reaches the browser over it.
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -67,12 +75,32 @@ export function createHttpServer(
   getStats: () => { rooms: number; connections: number },
 ): http.Server {
   const root = path.resolve(config.staticDir);
+  /** Per-IP limiter for the ephemeral TURN credential endpoint. */
+  const turnLimiter = new KeyedRateLimiter(30);
+
+  /**
+   * Issues short-lived TURN credentials using the coturn REST scheme:
+   * username = "<expiry>:<nonce>", password = base64(HMAC-SHA1(secret, username)).
+   * Static TURN credentials from /api/config stay available as the simpler
+   * alternative; configure TURN_SECRET to switch to this mode.
+   */
+  function buildEphemeralTurnResponse(): { username: string; credential: string; ttlSeconds: number; iceServers: unknown[] } {
+    const expiry = Math.floor(Date.now() / 1000) + config.turnCredentialTtlSeconds;
+    const username = `${expiry}:${randomBytes(6).toString('hex')}`;
+    const credential = createHmac('sha1', config.turnSecret ?? '').update(username).digest('base64');
+    return {
+      username,
+      credential,
+      ttlSeconds: config.turnCredentialTtlSeconds,
+      iceServers: [{ urls: config.turnUrls, username, credential }],
+    };
+  }
 
   const server = http.createServer((req, res) => {
     void handleRequest(req, res).catch((err) => {
       logger.error('http_error', { message: err instanceof Error ? err.message : 'unknown' });
       if (!res.headersSent) {
-        setSecurityHeaders(res);
+        setSecurityHeaders(res, config.hstsEnabled);
         sendJson(res, 500, { error: 'Internal server error' });
       } else {
         res.destroy();
@@ -81,7 +109,7 @@ export function createHttpServer(
   });
 
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    setSecurityHeaders(res);
+    setSecurityHeaders(res, config.hstsEnabled);
     const method = req.method ?? 'GET';
     if (method !== 'GET' && method !== 'HEAD') {
       sendJson(res, 405, { error: 'Method not allowed' });
@@ -107,7 +135,25 @@ export function createHttpServer(
         iceServers: config.iceServers,
         maxRoomPeers: config.maxRoomPeers,
         roomTtlSeconds: Math.round(config.roomTtlMs / 1000),
+        turnEphemeral: config.turnUrls.length > 0 && config.turnSecret !== null,
       });
+      return;
+    }
+
+    if (pathname === '/api/turn-credentials') {
+      if (config.turnUrls.length === 0) {
+        sendJson(res, 404, { error: 'TURN is not configured on this server.' });
+        return;
+      }
+      if (config.turnSecret === null) {
+        sendJson(res, 404, { error: 'Ephemeral TURN credentials are not enabled; use static credentials from /api/config.' });
+        return;
+      }
+      if (!turnLimiter.allow(clientIp(req, config.trustProxy))) {
+        sendJson(res, 429, { error: 'Too many credential requests. Slow down.' });
+        return;
+      }
+      sendJson(res, 200, buildEphemeralTurnResponse());
       return;
     }
 
