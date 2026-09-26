@@ -361,6 +361,19 @@ p {
   flex-wrap: wrap;
 }
 
+.history-filters {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+
+.history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
 .select-sm {
   padding: 4px 8px;
   min-height: 30px;

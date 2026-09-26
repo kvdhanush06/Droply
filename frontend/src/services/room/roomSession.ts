@@ -16,7 +16,8 @@ import { TransferEngine, type IncomingOffer, type OutgoingEntry, type SendOption
 import { serializeControl, PROTOCOL_VERSION } from '../transfer/protocol';
 import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../transfer/constants';
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
-import { appendHistory } from '../history/transferHistory';
+import { appendHistory, type HistoryEntry } from '../history/transferHistory';
+import { getHandle, putHandle } from '../history/handleStore';
 
 export interface RoomSnapshot {
   status: RoomStatus;
@@ -112,6 +113,8 @@ export class RoomSession {
   private rejoining = false;
   /** Batches captured from a dead session, re-offered on the next link. */
   private migratingBatches: { entries: OutgoingEntry[]; options: SendOptions }[] = [];
+  /** File-name -> FS handle for one-click repeat transfers (bounded). */
+  private readonly recentHandles = new Map<string, FileSystemFileHandle>();
 
   constructor(signalingUrl: string, iceServers: IceServerConfig[]) {
     this.signalingUrl = signalingUrl;
@@ -815,6 +818,44 @@ export class RoomSession {
     }
   }
 
+  /**
+   * Remembers File System Access handles for the files being sent, keyed by
+   * file name, so completed history rows can offer one-click "Send again".
+   */
+  attachHandles(files: File[], handles: FileSystemFileHandle[]): void {
+    for (const [index, file] of files.entries()) {
+      const handle = handles[index];
+      if (handle) {
+        if (this.recentHandles.size >= 20) {
+          const oldest = this.recentHandles.keys().next().value;
+          if (oldest !== undefined) this.recentHandles.delete(oldest);
+        }
+        this.recentHandles.set(file.name, handle);
+      }
+    }
+  }
+
+  /**
+   * One-click repeat of a sent history row: reopens the exact file through
+   * its stored File System Access handle (the browser asks the user to
+   * confirm read access). Returns null when there is no usable handle - the
+   * caller falls back to the regular file picker.
+   */
+  async repeatSend(entry: HistoryEntry): Promise<'started' | 'no-handle' | 'denied' | 'no-peer'> {
+    if (this.connectedPeers().length === 0) return 'no-peer';
+    const handle = await getHandle(entry.id);
+    if (!handle) return 'no-handle';
+    try {
+      const permission = (await (handle as FileSystemFileHandle & { requestPermission?: (d: { mode: string }) => Promise<string> }).requestPermission?.({ mode: 'read' })) ?? 'granted';
+      if (permission !== 'granted') return 'denied';
+      const file = await handle.getFile();
+      await this.sendFiles([file]);
+      return 'started';
+    } catch {
+      return 'no-handle';
+    }
+  }
+
   /** Leaves the room and tears down all state. */
   leaveRoom(): void {
     this.reset();
@@ -968,8 +1009,9 @@ export class RoomSession {
   private recordHistory(item: TransferItem): void {
     if (item.status !== 'completed' && item.status !== 'failed' && item.status !== 'cancelled') return;
     const selfName = this.snapshot.deviceName;
+    const id = `${item.transferId}:${item.direction}`;
     appendHistory({
-      id: `${item.transferId}:${item.direction}`,
+      id,
       name: item.name,
       size: item.size,
       bytesTransferred: item.bytesTransferred,
@@ -981,6 +1023,11 @@ export class RoomSession {
       zipped: item.zipped,
       finishedAt: Date.now(),
     });
+    const handle = this.recentHandles.get(item.name);
+    if (item.direction === 'outgoing' && item.status === 'completed' && handle) {
+      void putHandle(id, handle);
+      this.recentHandles.delete(item.name);
+    }
   }
 
   private updateTransfer(transferId: string, mutate: (item: TransferItem) => TransferItem): void {

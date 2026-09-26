@@ -84,6 +84,11 @@ export function appendHistory(entry: HistoryEntry): void {
   persist(entries.slice(0, MAX_HISTORY_ENTRIES));
 }
 
+/** Removes one entry from the history (newest-first order preserved). */
+export function deleteHistoryEntry(id: string): void {
+  persist(loadHistory().filter((e) => e.id !== id));
+}
+
 export function clearHistory(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);

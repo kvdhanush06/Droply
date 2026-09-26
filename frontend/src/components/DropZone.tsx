@@ -1,9 +1,12 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ChangeEvent } from 'react';
 import { FileUp, FolderPlus } from 'lucide-react';
 
+/** File System Access handle, when the browser provides one per picked file. */
+type FileHandles = FileSystemFileHandle[] | undefined;
+
 interface DropZoneProps {
   disabled: boolean;
-  onFiles: (files: File[]) => void;
+  onFiles: (files: File[], handles?: FileHandles) => void;
   zipAvailable?: boolean;
   zipEnabled: boolean;
   onToggleZip?: (enabled: boolean) => void;
@@ -99,7 +102,20 @@ export function DropZone({
   const dragDepth = useRef(0);
 
   const openPicker = () => {
-    if (!disabled) inputRef.current?.click();
+    if (disabled) return;
+    // Chromium: prefer the File System Access picker so the handles can be
+    // persisted for one-click "Send again". Everything else uses the input.
+    if ('showOpenFilePicker' in window) {
+      void (window as unknown as { showOpenFilePicker: (opts?: { multiple?: boolean }) => Promise<FileSystemFileHandle[]> })
+        .showOpenFilePicker({ multiple: true })
+        .then(async (handles) => {
+          const files = await Promise.all(handles.map((handle) => handle.getFile()));
+          if (files.length > 0) onFiles(files, handles);
+        })
+        .catch(() => undefined); // user cancelled the picker
+      return;
+    }
+    inputRef.current?.click();
   };
 
   const openFolderPicker = () => {

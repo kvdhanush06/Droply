@@ -17,6 +17,7 @@ import { OfferPanel } from '../components/OfferPanel';
 import { PasswordPrompt } from '../components/PasswordPrompt';
 import { PasswordDialog } from '../components/PasswordDialog';
 import { HistoryPanel } from '../components/HistoryPanel';
+import type { HistoryEntry } from '../services/history/transferHistory';
 import { shortPeerId } from '../utils/format';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
 import { isZipSupported } from '../services/transfer/zip';
@@ -354,6 +355,23 @@ export function RoomPage() {
 
   const ready = snapshot.status === 'ready';
   const showPairing = snapshot.status === 'waiting' || snapshot.status === 'connecting-peers' || ready;
+
+  // History "Send again": one-click through the stored File System Access
+  // handle when available; otherwise the user re-picks the file.
+  const repeatInputRef = useRef<HTMLInputElement>(null);
+  const handleSendAgain = async (entry: HistoryEntry) => {
+    const result = await session.repeatSend(entry);
+    if (result === 'started') return;
+    if (result === 'denied') {
+      notify('error', 'Read access to the file was denied.');
+      return;
+    }
+    if (result === 'no-peer') {
+      notify('error', 'No device is connected yet.');
+      return;
+    }
+    repeatInputRef.current?.click();
+  };
 
   // "New room": leaves the current room, creates a fresh one (fresh code and
   // QR), and swaps the URL without a full page reload.
@@ -752,7 +770,20 @@ export function RoomPage() {
             </details>
           </section>
 
-          <HistoryPanel />
+          <HistoryPanel onSendAgain={(entry) => void handleSendAgain(entry)} />
+          <input
+            ref={repeatInputRef}
+            type="file"
+            multiple
+            className="visually-hidden"
+            tabIndex={-1}
+            aria-hidden
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              if (files.length > 0) onFiles(files);
+              event.target.value = '';
+            }}
+          />
         </aside>
       </div>
     </section>

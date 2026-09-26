@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { FileDown, FileUp, History, Lock, Trash2, Archive } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FileDown, FileUp, History, Lock, RotateCcw, Trash2, Archive, X } from 'lucide-react';
 import {
   clearHistory,
+  deleteHistoryEntry,
   loadHistory,
   HISTORY_CHANGED_EVENT,
   type HistoryEntry,
@@ -36,12 +37,29 @@ function formatTime(timestamp: number): string {
   }
 }
 
+/** Compact relative time for list rows; the absolute time stays in the tooltip. */
+function formatRelativeTime(timestamp: number): string {
+  const delta = Date.now() - timestamp;
+  if (delta < 60_000) return 'just now';
+  if (delta < 3_600_000) return `${Math.floor(delta / 60_000)} min ago`;
+  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)} h ago`;
+  return `${Math.floor(delta / 86_400_000)} d ago`;
+}
+
+type DirectionFilter = 'all' | 'sent' | 'received';
+
 /**
  * Local transfer history. Stored only in this browser (localStorage) so it
  * survives refreshes; it never touches the server and holds metadata only.
  */
-export function HistoryPanel() {
+interface HistoryPanelProps {
+  /** Present only inside a live room: enables per-row "Send again". */
+  onSendAgain?: (entry: HistoryEntry) => void;
+}
+
+export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
   const [entries, setEntries] = useState<HistoryEntry[]>(() => loadHistory());
+  const [filter, setFilter] = useState<DirectionFilter>('all');
 
   const refresh = useCallback(() => setEntries(loadHistory()), []);
 
@@ -49,6 +67,11 @@ export function HistoryPanel() {
     window.addEventListener(HISTORY_CHANGED_EVENT, refresh);
     return () => window.removeEventListener(HISTORY_CHANGED_EVENT, refresh);
   }, [refresh]);
+
+  const visible = useMemo(
+    () => (filter === 'all' ? entries : entries.filter((entry) => entry.direction === filter)),
+    [entries, filter],
+  );
 
   if (entries.length === 0) return null;
 
@@ -67,8 +90,21 @@ export function HistoryPanel() {
         {entries.length} {entries.length === 1 ? 'transfer' : 'transfers'} · kept only in this browser — the server never
         sees it. Scroll the list to see everything.
       </p>
+      <div className="history-filters" role="group" aria-label="Filter history by direction">
+        {(['all', 'sent', 'received'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={`btn btn-sm ${filter === value ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={() => setFilter(value)}
+            aria-pressed={filter === value}
+          >
+            {value === 'all' ? 'All' : value === 'sent' ? 'Sent' : 'Received'}
+          </button>
+        ))}
+      </div>
       <ul className="history-list">
-        {entries.map((entry) => {
+        {visible.map((entry) => {
           const Icon = entry.direction === 'sent' ? FileUp : FileDown;
           const from = entry.senderName ?? 'Unknown device';
           const to = entry.receiverName ?? 'Unknown device';
@@ -89,7 +125,7 @@ export function HistoryPanel() {
                   <span>
                     {from} → {to}
                   </span>
-                  <span>{formatTime(entry.finishedAt)}</span>
+                  <span title={formatTime(entry.finishedAt)}>{formatRelativeTime(entry.finishedAt)}</span>
                   <span className={statusClass(entry.status)}>{STATUS_LABEL[entry.status]}</span>
                   {entry.secure && (
                     <span className="badge badge-info">
@@ -103,9 +139,30 @@ export function HistoryPanel() {
                   )}
                 </div>
               </div>
+              <div className="history-actions">
+                {onSendAgain && entry.direction === 'sent' && entry.status === 'completed' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline"
+                    onClick={() => onSendAgain(entry)}
+                    aria-label={`Send ${entry.name} again`}
+                  >
+                    <RotateCcw size={13} aria-hidden /> Send again
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => deleteHistoryEntry(entry.id)}
+                  aria-label={`Delete ${entry.name} from history`}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
             </li>
           );
         })}
+        {visible.length === 0 && <li className="hint">No transfers match this filter.</li>}
       </ul>
     </section>
   );
