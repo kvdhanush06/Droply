@@ -5,3 +5,7 @@
 
 export const PROTOCOL_VERSION = 1;
 export const TRANSFER_PROTOCOL = 'droply-transfer-v1';
+
+/** How many files one peer streams in parallel (interleaved on one channel). */
+export const DEFAULT_CONCURRENT_TRANSFERS = 2;
+export const MAX_CONCURRENT_TRANSFERS = 3;

@@ -13,6 +13,7 @@ import { SignalingClient } from '../signaling/signalingClient';
 import { PeerConnection } from '../webrtc/peerConnection';
 import { TransferEngine, type IncomingOffer, type OutgoingEntry, type SendOptions } from '../transfer/fileTransfer';
 import { serializeControl, PROTOCOL_VERSION } from '../transfer/protocol';
+import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../transfer/constants';
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
 import { appendHistory } from '../history/transferHistory';
 
@@ -100,6 +101,8 @@ export class RoomSession {
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
   private wakeLock: { release: () => Promise<void> } | null = null;
+  /** How many files stream in parallel per peer (1–3). */
+  private concurrentTransfers: number = DEFAULT_CONCURRENT_TRANSFERS;
 
   constructor(signalingUrl: string, iceServers: IceServerConfig[]) {
     this.signalingUrl = signalingUrl;
@@ -395,6 +398,7 @@ export class RoomSession {
 
     bundle.connection = connection;
     bundle.engine = engine;
+    engine.setConcurrency(this.concurrentTransfers);
     this.peers.set(peerId, bundle);
     connection.init(polite);
     this.refreshPeers();
@@ -606,6 +610,69 @@ export class RoomSession {
     for (const bundle of this.peers.values()) {
       bundle.engine.resumeTransfer(transferId);
     }
+  }
+
+  /** Sets how many files stream in parallel per peer (1–3). */
+  setConcurrentTransfers(value: number): void {
+    const next = Math.min(Math.max(1, Math.round(value)), MAX_CONCURRENT_TRANSFERS);
+    this.concurrentTransfers = next;
+    for (const bundle of this.peers.values()) {
+      bundle.engine.setConcurrency(next);
+    }
+  }
+
+  getConcurrentTransfers(): number {
+    return this.concurrentTransfers;
+  }
+
+  /** Pauses every actively streaming outgoing transfer. */
+  pauseAllTransfers(): void {
+    for (const item of [...this.snapshot.transfers]) {
+      if (item.direction === 'outgoing' && item.status === 'active') this.pauseTransfer(item.transferId);
+    }
+  }
+
+  /** Resumes every user-paused outgoing transfer. */
+  resumeAllTransfers(): void {
+    for (const item of [...this.snapshot.transfers]) {
+      if (item.direction === 'outgoing' && item.status === 'queued' && item.paused) {
+        this.resumeTransfer(item.transferId);
+      }
+    }
+  }
+
+  /** Cancels everything still active or queued, in both directions. */
+  cancelAllTransfers(): void {
+    for (const item of [...this.snapshot.transfers]) {
+      if (item.status === 'active' || item.status === 'queued') this.cancelTransfer(item.transferId);
+    }
+  }
+
+  /**
+   * Moves a stream-queued outgoing item one position up or down, both in the
+   * visible list and in the engine's stream waitlist. Returns false when the
+   * item cannot move (not queued for streaming, already at the edge).
+   */
+  moveQueuedTransfer(transferId: string, direction: 'up' | 'down'): boolean {
+    const transfers = this.snapshot.transfers;
+    const index = transfers.findIndex((t) => t.transferId === transferId);
+    if (index < 0 || !transfers[index]?.queuedForStream) return false;
+    const step = direction === 'up' ? -1 : 1;
+    let target = -1;
+    for (let i = index + step; i >= 0 && i < transfers.length; i += step) {
+      if (transfers[i]?.queuedForStream) {
+        target = i;
+        break;
+      }
+    }
+    if (target < 0) return false;
+    const reordered = [...transfers];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved!);
+    this.setSnapshot({ transfers: reordered });
+    const peerId = transfers[index]!.peerId;
+    this.peers.get(peerId)?.engine.moveQueued(transferId, step);
+    return true;
   }
 
   /**

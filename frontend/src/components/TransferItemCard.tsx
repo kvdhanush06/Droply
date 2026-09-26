@@ -1,4 +1,4 @@
-import { Download, FileDown, FileUp, Lock, Archive, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, FileDown, FileUp, Lock, Archive, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
 import type { TransferItem } from '../types';
 import { formatBytes, formatDuration, formatPercent, formatSpeed } from '../utils/format';
 import { useEffect, useState } from 'react';
@@ -13,6 +13,8 @@ interface Props {
   onRetry?: (transferId: string) => void;
   /** Removes a terminal (completed/failed/cancelled) row from the list. */
   onDismiss?: (transferId: string) => void;
+  /** Moves a stream-queued item one slot up or down in the queue. */
+  onMove?: (transferId: string, direction: 'up' | 'down') => void;
 }
 
 function statusLabel(item: TransferItem): string {
@@ -84,7 +86,7 @@ function useTick(active: boolean): void {
   }, [active]);
 }
 
-export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onRetry, onDismiss }: Props) {
+export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onRetry, onDismiss, onMove }: Props) {
   useTick(item.status === 'active');
   const percent = formatPercent(item.bytesTransferred, item.size);
   const isActive = item.status === 'active' || item.status === 'queued';
@@ -158,6 +160,26 @@ export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onR
         )}
       </div>
       <div className="transfer-actions">
+        {item.queuedForStream && onMove && (
+          <>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => onMove(item.transferId, 'up')}
+              aria-label={`Move ${item.name} up in the queue`}
+            >
+              <ChevronUp size={14} aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => onMove(item.transferId, 'down')}
+              aria-label={`Move ${item.name} down in the queue`}
+            >
+              <ChevronDown size={14} aria-hidden />
+            </button>
+          </>
+        )}
         {item.direction === 'outgoing' && item.status === 'active' && onPause && (
           <button
             type="button"

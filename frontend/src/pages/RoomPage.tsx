@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive } from 'lucide-react';
+import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X } from 'lucide-react';
+import { MAX_CONCURRENT_TRANSFERS } from '../services/transfer/constants';
 import { useRoomSession } from '../hooks/useRoomSession';
 import { normalizeRoomCode } from '../utils/roomCode';
 import { canShare, copyTextToClipboard, shareLink } from '../services/clipboard/clipboard';
@@ -197,8 +198,15 @@ export function RoomPage() {
   const [zipEnabled, setZipEnabled] = useState(false);
   const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [passwordFiles, setPasswordFiles] = useState<File[] | null>(null);
+  const [concurrency, setConcurrency] = useState(session.getConcurrentTransfers());
   /** Batches whose password is being verified right now (receiver side). */
   const [verifyingBatches, setVerifyingBatches] = useState<string[]>([]);
+
+  const anyActiveOutgoing = snapshot.transfers.some((t) => t.direction === 'outgoing' && t.status === 'active');
+  const anyPausedOutgoing = snapshot.transfers.some(
+    (t) => t.direction === 'outgoing' && t.status === 'queued' && t.paused,
+  );
+  const anyNonTerminal = snapshot.transfers.some((t) => t.status === 'active' || t.status === 'queued');
 
   // A room URL never auto-joins: the interstitial below confirms the room and
   // the device name first, so a name conflict surfaces the moment the user
@@ -539,14 +547,64 @@ export function RoomPage() {
 
           {snapshot.transfers.length > 0 && (
             <section aria-label="Transfers">
-              <h2 style={{ fontSize: '1.05rem' }}>
-                Transfers{' '}
-                <span className="hint" style={{ fontWeight: 400 }}>
-                  ·{' '}
-                  {snapshot.transfers.filter((t) => t.status === 'completed').length} of{' '}
-                  {snapshot.transfers.length} complete
-                </span>
-              </h2>
+              <div className="transfers-header">
+                <h2 style={{ fontSize: '1.05rem' }}>
+                  Transfers{' '}
+                  <span className="hint" style={{ fontWeight: 400 }}>
+                    ·{' '}
+                    {snapshot.transfers.filter((t) => t.status === 'completed').length} of{' '}
+                    {snapshot.transfers.length} complete
+                  </span>
+                </h2>
+                <div className="transfer-toolbar">
+                  <label className="hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    Simultaneous
+                    <select
+                      className="input select-sm"
+                      value={concurrency}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        setConcurrency(next);
+                        session.setConcurrentTransfers(next);
+                      }}
+                      aria-label="Simultaneous transfers per device"
+                    >
+                      {Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {anyActiveOutgoing && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline"
+                      onClick={() => session.pauseAllTransfers()}
+                    >
+                      <Pause size={14} aria-hidden /> Pause all
+                    </button>
+                  )}
+                  {anyPausedOutgoing && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline"
+                      onClick={() => session.resumeAllTransfers()}
+                    >
+                      <Play size={14} aria-hidden /> Resume all
+                    </button>
+                  )}
+                  {anyNonTerminal && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => session.cancelAllTransfers()}
+                    >
+                      <X size={14} aria-hidden /> Cancel all
+                    </button>
+                  )}
+                </div>
+              </div>
               <ul className="transfer-list">
                 {snapshot.transfers.map((item) => (
                   <TransferItemCard
@@ -562,6 +620,7 @@ export function RoomPage() {
                       }
                     }}
                     onDismiss={(id) => session.dismissTransfer(id)}
+                    onMove={(id, direction) => session.moveQueuedTransfer(id, direction)}
                   />
                 ))}
               </ul>

@@ -26,6 +26,33 @@ export const NONCE_BYTES = 16;
 const TRANSFER_ID_LENGTH = 10;
 const TRANSFER_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
+/**
+ * Binary chunk framing: `version ‖ transferId ‖ payload`. The transfer id in
+ * the clear allows two streams to interleave chunks on one ordered channel
+ * (concurrent transfers) while the payload itself may be AES-GCM sealed.
+ * Version 1 marks the framed format; frames without it are stray/invalid.
+ */
+const CHUNK_FRAME_VERSION = 1;
+const CHUNK_FRAME_HEADER_BYTES = 1 + TRANSFER_ID_LENGTH;
+
+export function wrapChunkFrame(transferId: string, payload: ArrayBuffer): ArrayBuffer {
+  const idBytes = new TextEncoder().encode(transferId);
+  const out = new Uint8Array(CHUNK_FRAME_HEADER_BYTES + payload.byteLength);
+  out[0] = CHUNK_FRAME_VERSION;
+  out.set(idBytes, 1);
+  out.set(new Uint8Array(payload), CHUNK_FRAME_HEADER_BYTES);
+  return out.buffer;
+}
+
+export function unwrapChunkFrame(buffer: ArrayBuffer): { transferId: string; payload: ArrayBuffer } | null {
+  if (buffer.byteLength <= CHUNK_FRAME_HEADER_BYTES) return null;
+  const bytes = new Uint8Array(buffer);
+  if (bytes[0] !== CHUNK_FRAME_VERSION) return null;
+  const transferId = new TextDecoder().decode(bytes.subarray(1, CHUNK_FRAME_HEADER_BYTES));
+  if (!/^[A-Za-z0-9]{10}$/.test(transferId)) return null;
+  return { transferId, payload: buffer.slice(CHUNK_FRAME_HEADER_BYTES) };
+}
+
 export function generateTransferId(
   rand: () => number = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32,
 ): string {

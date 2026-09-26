@@ -99,6 +99,8 @@ export interface TransferItem {
   error: string | null;
   /** True while a queued outgoing transfer was paused (vs. awaiting consent). */
   paused: boolean;
+  /** True when the item is accepted and waiting for a free stream slot (reorderable). */
+  queuedForStream?: boolean;
   /** True when the batch is password-protected end to end. */
   secure: boolean;
   /** True when the item is a zipped bundle produced by the zip option. */

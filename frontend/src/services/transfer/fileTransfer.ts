@@ -12,10 +12,13 @@ import {
   sanitizeRelativePath,
   serializeControl,
   offerByteSize,
+  unwrapChunkFrame,
+  wrapChunkFrame,
   type ControlMessage,
   type FileMeta,
   type OfferDecision,
 } from './protocol';
+import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from './constants';
 import { createChunkSource, type ChunkSource } from './chunkSource';
 import { zipInWorker } from './heavyTasks';
 import { sanitizeDeviceName } from '../../utils/deviceName';
@@ -126,6 +129,19 @@ interface IncomingState {
   resumeTimer: number | null;
 }
 
+/** An accepted item waiting for a free stream slot (concurrency semaphore). */
+interface WaitlistEntry {
+  batchId: string;
+  entry: OutgoingEntry;
+  meta: FileMeta;
+  key: AesKey | null;
+  transferId: string;
+  item: TransferItem;
+  options: SendOptions;
+  paused: boolean;
+  resumeTimer: number | null;
+}
+
 interface PendingOffer {
   offer: IncomingOffer;
   resolve: (response: OfferResponse & { password?: string }) => void;
@@ -193,7 +209,6 @@ export class TransferEngine {
   private readonly auths = new Map<string, PendingAuth>();
   private readonly emitTimes = new Map<string, number>();
   private readonly queue: { entries: OutgoingEntry[]; options: SendOptions }[] = [];
-  private activeIncomingId: string | null = null;
   private transferCount = 0;
   /** One speed meter per transfer; sharing a single meter across transfers corrupts every reading. */
   private readonly meters = new Map<string, RollingMeter>();
@@ -251,12 +266,59 @@ export class TransferEngine {
   private dispatching = false;
 
   /**
-   * Serializes actual byte streaming on one data channel: offers and password
-   * handshakes run concurrently per batch, but chunks of two files must never
-   * interleave. Callers enter the gate before streaming and release it when
-   * their last item settles.
+   * Concurrency semaphore: up to `concurrency` files stream in parallel per
+   * peer. Chunks carry their transfer id in a binary envelope, so streams
+   * interleave on the one ordered channel without ambiguity. Accepted items
+   * wait in `streamWaitlist` (in enrollment order) until a slot frees up.
    */
-  private streamGate: Promise<void> = Promise.resolve();
+  private readonly streamWaitlist: WaitlistEntry[] = [];
+  private activeStreams = 0;
+  private concurrency: number = DEFAULT_CONCURRENT_TRANSFERS;
+
+  setConcurrency(value: number): void {
+    const next = Math.min(Math.max(1, Math.round(value)), MAX_CONCURRENT_TRANSFERS);
+    if (next === this.concurrency) return;
+    this.concurrency = next;
+    this.pump();
+  }
+
+  getConcurrency(): number {
+    return this.concurrency;
+  }
+
+  /** Starts every waiting stream that fits into the concurrency budget. */
+  private pump(): void {
+    if (this.disposed || !this.peer.isChannelOpen()) return;
+    while (this.activeStreams < this.concurrency && this.streamWaitlist.length > 0) {
+      const index = this.streamWaitlist.findIndex((entry) => !entry.paused);
+      if (index === -1) break; // everything waiting is user-paused
+      const [next] = this.streamWaitlist.splice(index, 1);
+      this.activeStreams += 1;
+      next!.item.queuedForStream = false;
+      void this.streamItem(next!.batchId, next!.entry, next!.meta, next!.key, next!.transferId, next!.item).finally(
+        () => {
+          this.activeStreams -= 1;
+          if (next!.item.status === 'failed') {
+            this.rememberRetryable(next!.entry, next!.options, next!.transferId);
+          }
+          this.pump();
+        },
+      );
+    }
+  }
+
+  /** Moves a queued item one slot up (-1) or down (+1) in the waitlist. */
+  moveQueued(transferId: string, delta: number): boolean {
+    const index = this.streamWaitlist.findIndex((entry) => entry.transferId === transferId);
+    if (index < 0) return false;
+    const target = index + delta;
+    if (target < 0 || target >= this.streamWaitlist.length) return false;
+    const list = this.streamWaitlist;
+    const tmp = list[index]!;
+    list[index] = list[target]!;
+    list[target] = tmp;
+    return true;
+  }
 
   private async dispatchQueue(): Promise<void> {
     // Batches leave the queue immediately so every chosen file shows its
@@ -455,19 +517,26 @@ export class TransferEngine {
       }
     }
 
-    // 3. Stream every accepted item. Byte streaming is serialized per peer
-    // through the stream gate, so two accepted batches never interleave
-    // chunks on one data channel.
-    const releaseGate = await this.waitForStreamGate();
-    try {
-      for (const acceptedEntry of accepted) {
-        if (this.disposed || !this.peer.isChannelOpen() || this.transferCount >= MAX_TRANSFERS_PER_SESSION) return;
-        await this.streamItem(batchId, acceptedEntry.entry, acceptedEntry.meta, key, acceptedEntry.transferId, acceptedEntry.item);
-      }
-    } finally {
-      releaseGate();
+    // 3. Enroll every accepted item into the stream waitlist. The pump
+    // starts up to `concurrency` of them in enrollment order; chunk frames
+    // carry their transfer id so parallel streams interleave safely.
+    for (const acceptedEntry of accepted) {
+      if (this.disposed || !this.peer.isChannelOpen() || this.transferCount >= MAX_TRANSFERS_PER_SESSION) return;
+      acceptedEntry.item.queuedForStream = true;
+      this.emit(acceptedEntry.item, true);
+      this.streamWaitlist.push({
+        batchId,
+        entry: acceptedEntry.entry,
+        meta: acceptedEntry.meta,
+        key,
+        transferId: acceptedEntry.transferId,
+        item: acceptedEntry.item,
+        options,
+        paused: false,
+        resumeTimer: null,
+      });
     }
-    rememberFailedRetries();
+    this.pump();
   }
 
   private failBatchLocally(
@@ -483,27 +552,6 @@ export class TransferEngine {
       const entry = retry?.items[index];
       if (retry && entry) this.rememberRetryable(entry, retry.options, item.transferId);
     }
-  }
-
-  /**
-   * Waits until no other batch is streaming on this peer's channel, then
-   * returns a release function the caller must invoke (always, via finally)
-   * when its last item settles.
-   */
-  private waitForStreamGate(): Promise<() => void> {
-    const previous = this.streamGate;
-    let release!: () => void;
-    const claimed = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.streamGate = previous.then(() => claimed);
-    let released = false;
-    const releaseOnce = () => {
-      if (released) return;
-      released = true;
-      release();
-    };
-    return previous.then(() => releaseOnce);
   }
 
   private requestOfferDecision(batchId: string, offer: Extract<ControlMessage, { type: 'offer' }>): Promise<OfferResponse> {
@@ -982,23 +1030,25 @@ export class TransferEngine {
       resumeTimer: null,
     };
     this.incoming.set(message.transferId, state);
-    this.activeIncomingId = message.transferId;
     if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
     this.emit(item, true);
   }
 
   private async handleChunk(buffer: ArrayBuffer): Promise<void> {
-    const id = this.activeIncomingId;
-    if (!id) return; // Stray binary frame without file-start.
-    const state = this.incoming.get(id);
+    // Chunk frames are enveloped: version ‖ transferId ‖ payload. The id in
+    // the clear routes interleaved chunks of concurrent streams to the right
+    // incoming transfer.
+    const frame = unwrapChunkFrame(buffer);
+    if (!frame) return; // stray binary frame without a valid envelope
+    const state = this.incoming.get(frame.transferId);
     if (!state || state.item.status !== 'active') return;
 
-    let payload = buffer;
+    let payload = frame.payload;
     if (state.key) {
-      const plain = await decryptChunk(state.key, buffer);
+      const plain = await decryptChunk(state.key, frame.payload);
       if (plain === null) {
-        this.sendTransferError(id, 'Decryption failed — the password did not match.');
-        this.failIncoming(id, 'failed', 'Transfer data could not be decrypted.');
+        this.sendTransferError(frame.transferId, 'Decryption failed — the password did not match.');
+        this.failIncoming(frame.transferId, 'failed', 'Transfer data could not be decrypted.');
         return;
       }
       payload = plain;
@@ -1006,16 +1056,16 @@ export class TransferEngine {
 
     const remaining = state.meta.size - state.item.bytesTransferred;
     if (payload.byteLength > state.meta.chunkSize || payload.byteLength > remaining) {
-      this.sendTransferError(id, 'Received an oversized chunk.');
-      this.failIncoming(id, 'failed', 'Transfer data was invalid.');
+      this.sendTransferError(frame.transferId, 'Received an oversized chunk.');
+      this.failIncoming(frame.transferId, 'failed', 'Transfer data was invalid.');
       return;
     }
     state.parts.push(payload);
     state.chunksReceived += 1;
     state.item.bytesTransferred += payload.byteLength;
     if (state.item.bytesTransferred > state.meta.size) {
-      this.sendTransferError(id, 'Received more data than declared.');
-      this.failIncoming(id, 'failed', 'Transfer data was invalid.');
+      this.sendTransferError(frame.transferId, 'Received more data than declared.');
+      this.failIncoming(frame.transferId, 'failed', 'Transfer data was invalid.');
       return;
     }
     this.emit(state.item, false);
@@ -1024,7 +1074,6 @@ export class TransferEngine {
   private onFileEnd(transferId: string): void {
     const state = this.incoming.get(transferId);
     if (!state || state.item.status !== 'active') return;
-    if (this.activeIncomingId === transferId) this.activeIncomingId = null;
     this.finalizeFileEnd(transferId);
   }
 
@@ -1082,7 +1131,6 @@ export class TransferEngine {
   ): void {
     const state = this.incoming.get(transferId);
     if (!state) return;
-    if (this.activeIncomingId === transferId) this.activeIncomingId = null;
     state.parts = [];
     state.item.status = status;
     state.item.error = message;
@@ -1241,7 +1289,7 @@ export class TransferEngine {
         if (state.key) {
           buffer = await encryptChunk(state.key, buffer);
         }
-        this.peer.sendBinary(buffer);
+        this.peer.sendBinary(wrapChunkFrame(state.transferId, buffer));
         state.offset += Math.min(length, buffer.byteLength);
         state.item.bytesTransferred = Math.min(state.offset, meta.size);
         this.emit(state.item, false);
@@ -1272,6 +1320,25 @@ export class TransferEngine {
 
   /** Pauses an outgoing transfer; it stays resumable until it expires. */
   pauseTransfer(transferId: string): boolean {
+    const waitlistEntry = this.streamWaitlist.find((entry) => entry.transferId === transferId);
+    if (waitlistEntry && !waitlistEntry.paused) {
+      waitlistEntry.paused = true;
+      waitlistEntry.item.paused = true;
+      waitlistEntry.item.error = 'Paused.';
+      if (waitlistEntry.resumeTimer === null) {
+        waitlistEntry.resumeTimer = window.setTimeout(() => {
+          const index = this.streamWaitlist.indexOf(waitlistEntry);
+          if (index >= 0) this.streamWaitlist.splice(index, 1);
+          if (waitlistEntry.item.status === 'queued') {
+            waitlistEntry.item.status = 'failed';
+            waitlistEntry.item.error = 'Transfer was paused for too long.';
+          }
+          this.emit(waitlistEntry.item, true);
+        }, RESUME_TIMEOUT_MS);
+      }
+      this.emit(waitlistEntry.item, true);
+      return true;
+    }
     const state = this.findOutgoing(transferId);
     if (!state || state.item.status !== 'active') return false;
     state.paused = true;
@@ -1297,6 +1364,19 @@ export class TransferEngine {
 
   /** Resumes a paused outgoing transfer from its last byte offset. */
   resumeTransfer(transferId: string): boolean {
+    const waitlistEntry = this.streamWaitlist.find((entry) => entry.transferId === transferId);
+    if (waitlistEntry && waitlistEntry.paused) {
+      waitlistEntry.paused = false;
+      waitlistEntry.item.paused = false;
+      if (waitlistEntry.resumeTimer !== null) {
+        window.clearTimeout(waitlistEntry.resumeTimer);
+        waitlistEntry.resumeTimer = null;
+      }
+      waitlistEntry.item.error = null;
+      this.emit(waitlistEntry.item, true);
+      this.pump();
+      return true;
+    }
     const state = this.findOutgoing(transferId);
     if (!state || state.item.status !== 'queued' || !state.paused) return false;
     state.paused = false;
@@ -1350,6 +1430,16 @@ export class TransferEngine {
     const consentBatch = this.consentBatches.get(transferId);
     if (consentBatch) {
       this.cancelBatch(consentBatch, true);
+      return;
+    }
+    // Accepted-but-not-yet-streaming items wait in the stream waitlist.
+    const waitlistIndex = this.streamWaitlist.findIndex((entry) => entry.transferId === transferId);
+    if (waitlistIndex >= 0) {
+      const [entry] = this.streamWaitlist.splice(waitlistIndex, 1);
+      if (entry!.resumeTimer !== null) window.clearTimeout(entry!.resumeTimer);
+      entry!.item.status = 'cancelled';
+      entry!.item.error = 'Cancelled.';
+      this.emit(entry!.item, true);
       return;
     }
     const state = this.findOutgoing(transferId);
@@ -1480,9 +1570,9 @@ export class TransferEngine {
   }
 
   /**
-   * Fails every in-flight transfer when the connection drops. Queued batches
-   * are retried when a new connection arrives; completed offsets of parked
-   * transfers are retained by the session layer.
+   * Parks every in-flight transfer when the connection drops. Streaming
+   * transfers keep their byte offset; waitlisted items stay enrolled and
+   * resume (like everything else) when the link returns.
    */
   abortInFlight(reason: string): void {
     this.resuming = false;
@@ -1496,9 +1586,15 @@ export class TransferEngine {
       }
       state.notifyAck?.();
     }
+    for (const entry of this.streamWaitlist) {
+      if (!entry.paused) {
+        entry.item.error = reason;
+        this.emit(entry.item, true);
+      }
+    }
+    this.activeStreams = 0;
     for (const [id] of this.incoming) this.failIncoming(id, 'failed', reason);
     this.incoming.clear();
-    this.activeIncomingId = null;
   }
 
   /** Re-runs parked transfers after a reconnect; returns true when work resumed. */
@@ -1519,6 +1615,11 @@ export class TransferEngine {
           /* failures are surfaced through the item status */
         });
       }
+    }
+    // Waitlisted items keep their place and start again through the pump.
+    if (this.streamWaitlist.some((entry) => !entry.paused)) {
+      resumed = true;
+      this.pump();
     }
     return resumed;
   }
@@ -1548,6 +1649,13 @@ export class TransferEngine {
       state.item.status = 'cancelled';
       this.emit(state.item, true);
     }
+    for (const entry of this.streamWaitlist) {
+      if (entry.resumeTimer !== null) window.clearTimeout(entry.resumeTimer);
+      entry.item.status = 'cancelled';
+      entry.item.error = 'Connection closed.';
+      this.emit(entry.item, true);
+    }
+    this.streamWaitlist.length = 0;
     for (const [id] of this.incoming) this.failIncoming(id, 'failed', 'Connection closed.');
     for (const [, pending] of this.offers) {
       window.clearTimeout(pending.timer);
