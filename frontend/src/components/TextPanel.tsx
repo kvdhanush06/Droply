@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Copy } from 'lucide-react';
+import { Send, Copy, ClipboardPaste, Trash2 } from 'lucide-react';
 import type { ConversationEntry } from '../types';
 import { MAX_TEXT_LENGTH } from '../services/transfer/protocol';
+import { clipboardErrorMessage, readClipboardText } from '../services/clipboard/clipboard';
 import { copyTextToClipboard } from '../services/clipboard/clipboard';
+import { HighlightedText } from './HighlightedText';
 import { useToast } from './Toast';
 
 interface Props {
   disabled: boolean;
   conversation: ConversationEntry[];
   onSend: (text: string) => boolean;
+  /** Clears the persisted conversation (both sides of this device). */
+  onClear: () => void;
 }
 
 /** Keeps its own scroll position: re-rendering the whole panel on every keystroke (a state change) must not reset the history scroll. */
@@ -30,7 +34,7 @@ function ConversationList({
     <div className="conversation" ref={listRef}"conversation" aria-label="Shared text history">
       {conversation.map((entry) => (
         <div key={`${entry.id}-${entry.receivedAt}`} className={`message ${entry.direction}`}>
-          <span className="message-text">{entry.text}</span>
+          <HighlightedText text={entry.text} />
           <button
             type="button"
             className="message-copy"
@@ -46,8 +50,8 @@ function ConversationList({
   );
 }
 
-/** Text panel: send typed text to connected devices. */
-export function TextPanel({ disabled, conversation, onSend }: Props) {
+/** Text panel: a cross-device clipboard with content-aware rendering. */
+export function TextPanel({ disabled, conversation, onSend, onClear }: Props) {
   const [draft, setDraft] = useState('');
   const { notify } = useToast();
 
@@ -56,6 +60,25 @@ export function TextPanel({ disabled, conversation, onSend }: Props) {
     if (text.length === 0 || disabled) return;
     if (onSend(text)) {
       setDraft('');
+    } else {
+      notify('error', 'No device is connected yet.');
+    }
+  };
+
+  const pasteAndSend = async () => {
+    if (disabled) return;
+    const result = await readClipboardText();
+    if (!result.ok) {
+      notify('error', clipboardErrorMessage(result.reason));
+      return;
+    }
+    const trimmed = result.text.trimEnd();
+    if (trimmed.length === 0) {
+      notify('error', 'The clipboard is empty.');
+      return;
+    }
+    if (onSend(trimmed)) {
+      notify('success', 'Clipboard sent.');
     } else {
       notify('error', 'No device is connected yet.');
     }
@@ -72,7 +95,21 @@ export function TextPanel({ disabled, conversation, onSend }: Props) {
 
   return (
     <section className="card" aria-labelledby="text-panel-heading">
-      <h2 id="text-panel-heading">Send text</h2>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <h2 id="text-panel-heading" style={{ margin: 0 }}>
+          Send text
+        </h2>
+        {conversation.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={onClear}
+            aria-label="Clear the text conversation"
+          >
+            <Trash2 size={14} aria-hidden /> Clear
+          </button>
+        )}
+      </div>
 
       {conversation.length > 0 && <ConversationList conversation={conversation} onCopy={onCopy} />}
 
@@ -100,6 +137,14 @@ export function TextPanel({ disabled, conversation, onSend }: Props) {
           disabled={disabled || draft.trim().length === 0}
         >
           <Send size={16} aria-hidden /> Send text
+        </button>
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={() => void pasteAndSend()}
+          disabled={disabled}
+        >
+          <ClipboardPaste size={16} aria-hidden /> Paste &amp; send
         </button>
         <button
           type="button"

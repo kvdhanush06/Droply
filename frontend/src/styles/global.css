@@ -361,6 +361,63 @@ p {
   flex-wrap: wrap;
 }
 
+.message-text .tok-url {
+  color: var(--info);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.message-text .tok-key {
+  color: var(--brand-strong);
+}
+
+.message-text .tok-string {
+  color: var(--success);
+}
+
+.message-text .tok-number,
+.message-text .tok-keyword {
+  color: var(--info);
+}
+
+.message-text .tok-comment {
+  opacity: 0.65;
+  font-style: italic;
+}
+
+.message-text .tok-punct {
+  opacity: 0.7;
+}
+
+.message-text .tok-header {
+  font-weight: 700;
+}
+
+.message-text .tok-bold {
+  font-weight: 600;
+}
+
+.message-text .tok-code,
+.message-text .tok-link {
+  font-family: var(--font-mono);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+html.dark .message-text .tok-key,
+html.dark .message-text .tok-string {
+  filter: brightness(1.6);
+}
+
+.text-code,
+.text-json {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .history-filters {
   display: inline-flex;
   gap: var(--space-1);

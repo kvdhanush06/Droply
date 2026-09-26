@@ -684,6 +684,7 @@ export function RoomPage() {
             disabled={!ready}
             conversation={snapshot.conversation}
             onSend={(text) => session.sendText(text)}
+            onClear={() => session.clearConversation()}
           />
         </div>
 

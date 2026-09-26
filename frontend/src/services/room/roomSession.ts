@@ -18,6 +18,11 @@ import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../trans
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
 import { appendHistory, type HistoryEntry } from '../history/transferHistory';
 import { getHandle, putHandle } from '../history/handleStore';
+import {
+  clearStoredConversation,
+  loadConversation,
+  saveConversation,
+} from '../text/conversationStore';
 
 export interface RoomSnapshot {
   status: RoomStatus;
@@ -72,7 +77,7 @@ const INITIAL_SNAPSHOT: RoomSnapshot = {
   deviceName: loadDeviceName(),
   peers: [],
   transfers: [],
-  conversation: [],
+  conversation: loadConversation(),
   offers: [],
   passwordPrompts: [],
   errorMessage: null,
@@ -1044,7 +1049,14 @@ export class RoomSession {
     if (conversation.length > MAX_CONVERSATION_ENTRIES) {
       conversation = conversation.slice(conversation.length - MAX_CONVERSATION_ENTRIES);
     }
+    saveConversation(conversation);
     this.setSnapshot({ conversation });
+  }
+
+  /** Clears the shared-text conversation on this device (and its storage). */
+  clearConversation(): void {
+    clearStoredConversation();
+    if (this.snapshot.conversation.length > 0) this.setSnapshot({ conversation: [] });
   }
 
   private setSnapshot(partial: Partial<RoomSnapshot>): void {
