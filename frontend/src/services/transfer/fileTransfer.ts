@@ -19,6 +19,7 @@ import {
   type OfferDecision,
 } from './protocol';
 import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from './constants';
+import type { DeviceKind } from './protocol';
 import { createChunkSource, type ChunkSource } from './chunkSource';
 import { zipInWorker } from './heavyTasks';
 import { sanitizeDeviceName } from '../../utils/deviceName';
@@ -69,6 +70,8 @@ export interface TransferEngineEvents {
   onOfferWithdrawn?: (batchId: string) => void;
   /** The peer announced (or changed) its device name via the hello frame. */
   onPeerName?: (name: string | null) => void;
+  /** The peer announced its device kind (phone/tablet/laptop/desktop). */
+  onPeerKind?: (kind: DeviceKind | null) => void;
   /** Receiver side: the password the user entered did not match; it may retry. */
   onAuthFailed?: (batchId: string) => void;
   /** Receiver side: the user declined the password prompt; sender should fail the batch. */
@@ -702,6 +705,7 @@ export class TransferEngine {
     switch (message.type) {
       case 'hello':
         this.events.onPeerName?.(message.name ? sanitizeDeviceName(message.name) : null);
+        this.events.onPeerKind?.(message.kind ?? null);
         return;
       case 'offer':
         this.onOffer(message);

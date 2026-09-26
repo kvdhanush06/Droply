@@ -16,6 +16,8 @@ import { TransferEngine, type IncomingOffer, type OutgoingEntry, type SendOption
 import { serializeControl, PROTOCOL_VERSION } from '../transfer/protocol';
 import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../transfer/constants';
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
+import { detectDeviceKind } from '../../utils/deviceKind';
+import type { DeviceKind } from '../transfer/protocol';
 import { appendHistory, type HistoryEntry } from '../history/transferHistory';
 import { getHandle, putHandle } from '../history/handleStore';
 import {
@@ -57,6 +59,8 @@ interface PeerBundle {
   polite: boolean;
   /** Device name announced by the peer over the data channel. */
   peerName: string | null;
+  /** Device kind announced by the peer (UI iconography only). */
+  peerKind: DeviceKind | null;
   /** Parked batches waiting to be re-offered on a fresh link. */
   pendingBatches: { entries: OutgoingEntry[]; options: SendOptions }[];
 }
@@ -220,7 +224,9 @@ export class RoomSession {
     this.setSnapshot({ deviceName: name });
     for (const bundle of this.connectedPeers()) {
       try {
-        bundle.connection.sendText(serializeControl({ type: 'hello', protocol: PROTOCOL_VERSION, name }));
+        bundle.connection.sendText(
+          serializeControl({ type: 'hello', protocol: PROTOCOL_VERSION, name, kind: detectDeviceKind() }),
+        );
       } catch {
         /* channel racing to close */
       }
@@ -414,6 +420,7 @@ export class RoomSession {
     bundle.state = 'new';
     bundle.polite = polite;
     bundle.peerName = null;
+    bundle.peerKind = null;
     bundle.pendingBatches = [];
 
     const connection = new PeerConnection(this.iceServers, {
@@ -439,6 +446,7 @@ export class RoomSession {
               type: 'hello',
               protocol: PROTOCOL_VERSION,
               ...(this.snapshot.deviceName ? { name: this.snapshot.deviceName } : {}),
+              kind: detectDeviceKind(),
             }),
           );
         } catch {
@@ -475,6 +483,10 @@ export class RoomSession {
       }),
       onPeerName: (name) => {
         bundle.peerName = name;
+        this.refreshPeers();
+      },
+      onPeerKind: (kind) => {
+        bundle.peerKind = kind;
         this.refreshPeers();
       },
       onAuthFailed: (batchId) => this.onAuthFailed(peerId, batchId),
@@ -561,6 +573,7 @@ export class RoomSession {
       peerId,
       state: bundle.state,
       name: bundle.peerName,
+      kind: bundle.peerKind,
     }));
     this.setSnapshot({ peers });
   }
@@ -588,11 +601,16 @@ export class RoomSession {
 
   // ---- public actions ----------------------------------------------------
 
-  /** Offers files (or a zipped bundle) to every connected peer for consent. */
-  async sendFiles(files: File[], options?: Partial<SendOptions>): Promise<void> {
-    const targets = this.connectedPeers();
+  /** Offers files (or a zipped bundle) to connected peers for consent. When
+   *  `targetPeerIds` is given, only those peers receive the offer. */
+  async sendFiles(files: File[], options?: Partial<SendOptions>, targetPeerIds?: string[]): Promise<void> {
+    const targets = this.pickTargets(targetPeerIds);
     if (targets.length === 0) {
-      this.setSnapshot({ errorMessage: 'No device is connected yet. Wait for a peer to join, then try again.' });
+      this.setSnapshot({
+        errorMessage: targetPeerIds
+          ? 'The chosen device is not connected. Wait for it to join, or pick another target.'
+          : 'No device is connected yet. Wait for a peer to join, then try again.',
+      });
       return;
     }
     const entries: OutgoingEntry[] = files.map((file) => ({
@@ -604,18 +622,18 @@ export class RoomSession {
       zipLevel: options?.zipLevel ?? 6,
       password: options?.password ?? null,
     };
-    for (const bundle of targets) {
+    for (const [, bundle] of targets) {
       void bundle.engine.enqueue(entries, sendOptions);
     }
     void this.acquireWakeLock();
   }
 
-  /** Broadcasts a text message to every connected peer. */
-  sendText(text: string): boolean {
-    const targets = this.connectedPeers();
+  /** Sends a text message to connected peers (all, or only `targetPeerIds`). */
+  sendText(text: string, targetPeerIds?: string[]): boolean {
+    const targets = this.pickTargets(targetPeerIds);
     if (targets.length === 0) return false;
     const entry: ConversationEntry = { id: '', direction: 'outgoing', text, receivedAt: Date.now() };
-    for (const bundle of targets) {
+    for (const [, bundle] of targets) {
       const { id } = bundle.engine.sendTextMessage(text);
       entry.id = id;
     }
@@ -980,7 +998,18 @@ export class RoomSession {
   // ---- snapshot plumbing ---------------------------------------------------
 
   private connectedPeers(): PeerBundle[] {
-    return [...this.peers.values()].filter((b) => b.connection.isChannelOpen());
+    return this.connectedPeerEntries().map(([, bundle]) => bundle);
+  }
+
+  private connectedPeerEntries(): [string, PeerBundle][] {
+    return [...this.peers.entries()].filter(([, b]) => b.connection.isChannelOpen());
+  }
+
+  private pickTargets(targetPeerIds?: string[]): [string, PeerBundle][] {
+    const connected = this.connectedPeerEntries();
+    if (!targetPeerIds) return connected;
+    const wanted = new Set(targetPeerIds);
+    return connected.filter(([peerId]) => wanted.has(peerId));
   }
 
   private onTransferUpdate(peerId: string, item: TransferItem): void {

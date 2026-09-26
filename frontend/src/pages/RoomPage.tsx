@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X, RotateCcw, Activity, ShieldCheck } from 'lucide-react';
+import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X, RotateCcw, Activity, ShieldCheck, Laptop, Smartphone, Tablet, Monitor } from 'lucide-react';
 import { RoomCountdown } from '../components/RoomCountdown';
 import { ConnectionDiagnosticsPanel } from '../components/ConnectionDiagnosticsPanel';
 import { MAX_CONCURRENT_TRANSFERS } from '../services/transfer/constants';
@@ -18,6 +18,7 @@ import { PasswordPrompt } from '../components/PasswordPrompt';
 import { PasswordDialog } from '../components/PasswordDialog';
 import { HistoryPanel } from '../components/HistoryPanel';
 import type { HistoryEntry } from '../services/history/transferHistory';
+import type { DeviceKind } from '../services/transfer/protocol';
 import { shortPeerId } from '../utils/format';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
 import { isZipSupported } from '../services/transfer/zip';
@@ -190,6 +191,19 @@ function DeviceNameGate({ onSave }: { onSave: (name: string) => void }) {
   );
 }
 
+function DeviceKindIcon({ kind, size = 16 }: { kind: DeviceKind | null; size?: number }) {
+  switch (kind) {
+    case 'phone':
+      return <Smartphone size={size} aria-hidden />;
+    case 'tablet':
+      return <Tablet size={size} aria-hidden />;
+    case 'laptop':
+      return <Laptop size={size} aria-hidden />;
+    default:
+      return <Monitor size={size} aria-hidden />;
+  }
+}
+
 export function RoomPage() {
   const { roomId: rawParam } = useParams<{ roomId: string }>();
   const roomId = rawParam ? normalizeRoomCode(rawParam) : null;
@@ -202,6 +216,8 @@ export function RoomPage() {
   const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [passwordFiles, setPasswordFiles] = useState<File[] | null>(null);
   const [concurrency, setConcurrency] = useState(session.getConcurrentTransfers());
+  /** null = every connected device; otherwise the chosen peer id. */
+  const [sendTarget, setSendTarget] = useState<string | null>(null);
   /** Batches whose password is being verified right now (receiver side). */
   const [verifyingBatches, setVerifyingBatches] = useState<string[]>([]);
 
@@ -395,7 +411,7 @@ export function RoomPage() {
       setPasswordFiles(files);
       return;
     }
-    void session.sendFiles(files, { zip: zipEnabled, zipLevel: 6, password: null });
+    void session.sendFiles(files, { zip: zipEnabled, zipLevel: 6, password: null }, sendTarget ? [sendTarget] : undefined);
   };
 
   // Paste-to-send: files on the clipboard join the queue directly. Ignored
@@ -435,7 +451,7 @@ export function RoomPage() {
         zip: zipEnabled,
         zipLevel: 6,
         password,
-      });
+      }, sendTarget ? [sendTarget] : undefined);
     }
   };
 
@@ -588,6 +604,26 @@ export function RoomPage() {
 
       <div className="room-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+          {snapshot.peers.length > 0 && (
+            <label className="label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              Send to
+              <select
+                className="input select-sm"
+                value={sendTarget ?? ''}
+                onChange={(e) => setSendTarget(e.target.value === '' ? null : e.target.value)}
+                aria-label="Target device for sending"
+              >
+                <option value="">All devices</option>
+                {snapshot.peers
+                  .filter((peer) => peer.state === 'connected')
+                  .map((peer) => (
+                    <option key={peer.peerId} value={peer.peerId}>
+                      {peer.name ?? `Device ${shortPeerId(peer.peerId)}`}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           <DropZone
             disabled={!ready}
             onFiles={onFiles}
@@ -683,7 +719,7 @@ export function RoomPage() {
           <TextPanel
             disabled={!ready}
             conversation={snapshot.conversation}
-            onSend={(text) => session.sendText(text)}
+            onSend={(text) => session.sendText(text, sendTarget ? [sendTarget] : undefined)}
             onClear={() => session.clearConversation()}
           />
         </div>
@@ -733,7 +769,11 @@ export function RoomPage() {
               {snapshot.peers.map((peer) => (
                 <li key={peer.peerId} className="peer-row">
                   {peer.state === 'connected' ? (
-                    <Wifi size={16} aria-hidden color="var(--success)" />
+                    peer.kind ? (
+                      <DeviceKindIcon kind={peer.kind} />
+                    ) : (
+                      <Wifi size={16} aria-hidden color="var(--success)" />
+                    )
                   ) : (
                     <WifiOff size={16} aria-hidden color="var(--warning)" />
                   )}
@@ -757,6 +797,10 @@ export function RoomPage() {
                 Only this device is here. Open the room link on another device to connect.
               </p>
             )}
+            <p className="hint" style={{ marginTop: 'var(--space-2)', marginBottom: 0 }}>
+              Rooms hold up to 4 devices — an intentional limit that keeps the direct mesh fast and
+              reliable.
+            </p>
             <details className="diag-details" style={{ marginTop: 'var(--space-3)' }}>
               <summary style={{ cursor: 'pointer' }}>
                 <Activity size={14} aria-hidden style={{ verticalAlign: '-2px', marginRight: 6 }} />

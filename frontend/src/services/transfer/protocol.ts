@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { PROTOCOL_VERSION, TRANSFER_PROTOCOL } from './constants';
 
+export type DeviceKind = 'phone' | 'tablet' | 'laptop' | 'desktop';
+
 export const CHUNK_SIZE = 16 * 1024;
 
 export const MAX_TEXT_LENGTH = 100_000;
@@ -75,7 +77,7 @@ export interface FileMeta {
 export type OfferDecision = 'accepted' | 'declined';
 
 export type ControlMessage =
-  | { type: 'hello'; protocol: number; name?: string }
+  | { type: 'hello'; protocol: number; name?: string; kind?: DeviceKind }
   | { type: 'offer'; batchId: string; secure: boolean; items: FileMeta[] }
   | { type: 'offer-response'; batchId: string; decision: OfferDecision; items?: number[]; withdrawn?: boolean }
   | { type: 'auth-challenge'; batchId: string; salt: number[]; iterations: number }
@@ -122,6 +124,8 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
       protocol: z.literal(PROTOCOL_VERSION),
       /** Self-declared device name; sanitized again by the receiver. */
       name: z.string().max(128).optional(),
+      /** Self-declared device kind, used only for UI iconography. */
+      kind: z.enum(['phone', 'tablet', 'laptop', 'desktop']).optional(),
     })
     .strict(),
   z

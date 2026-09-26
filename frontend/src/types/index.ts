@@ -62,6 +62,8 @@ export interface PeerInfo {
   state: PeerConnectionState;
   /** Self-declared device name exchanged over the data channel (untrusted). */
   name: string | null;
+  /** Self-declared device kind (phone/tablet/laptop/desktop), iconography only. */
+  kind: 'phone' | 'tablet' | 'laptop' | 'desktop' | null;
 }
 
 /** Snapshot of one peer's transport health, surfaced in the diagnostics panel. */
