@@ -1,5 +1,5 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ChangeEvent } from 'react';
-import { FileUp } from 'lucide-react';
+import { FileUp, FolderPlus } from 'lucide-react';
 
 interface DropZoneProps {
   disabled: boolean;
@@ -94,11 +94,16 @@ export function DropZone({
   onTogglePassword,
 }: DropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
 
   const openPicker = () => {
     if (!disabled) inputRef.current?.click();
+  };
+
+  const openFolderPicker = () => {
+    if (!disabled) folderInputRef.current?.click();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -156,6 +161,24 @@ export function DropZone({
     event.target.value = '';
   };
 
+  /**
+   * Folder picker: the browser stamps each File with its path relative to
+   * the chosen root in `webkitRelativePath`; it is mirrored onto the custom
+   * `relativePath` property the transfer engine uses for zip entries and
+   * folder-structured names.
+   */
+  const onFolderChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []).map((file) => {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      if (rel) {
+        Object.defineProperty(file, 'relativePath', { value: rel, configurable: true });
+      }
+      return file;
+    });
+    if (files.length > 0) onFiles(files);
+    event.target.value = '';
+  };
+
   const classes = ['dropzone'];
   if (dragOver) classes.push('drag-over');
   if (disabled) classes.push('disabled');
@@ -179,11 +202,14 @@ export function DropZone({
       <p className="dropzone-sub">
         {disabled
           ? 'Waiting for another device to connect…'
-          : 'or press Enter / click to choose files — they travel straight to the connected device'}
+          : 'or click to choose files, paste from the clipboard, or press Enter — everything travels straight to the connected device'}
       </p>
       <div className="dropzone-actions" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="btn btn-sm btn-outline" disabled={disabled} onClick={openPicker}>
           <FileUp size={14} aria-hidden /> Choose files
+        </button>
+        <button type="button" className="btn btn-sm btn-outline" disabled={disabled} onClick={openFolderPicker}>
+          <FolderPlus size={14} aria-hidden /> Choose folder
         </button>
       </div>
       {(zipAvailable || onTogglePassword) && (
@@ -213,6 +239,22 @@ export function DropZone({
         </div>
       )}
       <input ref={inputRef} type="file" multiple className="visually-hidden" tabIndex={-1} onChange={onInputChange} />
+      <input
+        ref={(el) => {
+          folderInputRef.current = el;
+          if (el) {
+            // Not exposed as React props: set the directory-picker attributes directly.
+            el.setAttribute('webkitdirectory', '');
+            el.setAttribute('directory', '');
+          }
+        }}
+        type="file"
+        multiple
+        className="visually-hidden"
+        tabIndex={-1}
+        onChange={onFolderChange}
+        aria-hidden
+      />
     </div>
   );
 }

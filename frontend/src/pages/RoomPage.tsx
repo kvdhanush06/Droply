@@ -354,6 +354,33 @@ export function RoomPage() {
     void session.sendFiles(files, { zip: zipEnabled, zipLevel: 6, password: null });
   };
 
+  // Paste-to-send: files on the clipboard join the queue directly. Ignored
+  // while typing in an input (message box, name fields) so normal text
+  // pasting is never hijacked.
+  const onFilesRef = useRef(onFiles);
+  onFilesRef.current = onFiles;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+  useEffect(() => {
+    const handler = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!readyRef.current) return;
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+      event.preventDefault();
+      onFilesRef.current(files);
+      notify('info', `Pasted ${files.length === 1 ? '1 file' : `${files.length} files`} — sending.`);
+    };
+    document.addEventListener('paste', handler);
+    return () => document.removeEventListener('paste', handler);
+  }, [notify]);
+
   const confirmPasswordSend = (password: string) => {
     const files = passwordFiles;
     setPasswordFiles(null);
@@ -512,7 +539,14 @@ export function RoomPage() {
 
           {snapshot.transfers.length > 0 && (
             <section aria-label="Transfers">
-              <h2 style={{ fontSize: '1.05rem' }}>Transfers</h2>
+              <h2 style={{ fontSize: '1.05rem' }}>
+                Transfers{' '}
+                <span className="hint" style={{ fontWeight: 400 }}>
+                  ·{' '}
+                  {snapshot.transfers.filter((t) => t.status === 'completed').length} of{' '}
+                  {snapshot.transfers.length} complete
+                </span>
+              </h2>
               <ul className="transfer-list">
                 {snapshot.transfers.map((item) => (
                   <TransferItemCard
@@ -522,6 +556,12 @@ export function RoomPage() {
                     onCancel={(id) => session.cancelTransfer(id)}
                     onPause={(id) => session.pauseTransfer(id)}
                     onResume={(id) => session.resumeTransfer(id)}
+                    onRetry={(id) => {
+                      if (!session.retryTransfer(id)) {
+                        notify('error', 'Could not retry — the receiving device is not connected.');
+                      }
+                    }}
+                    onDismiss={(id) => session.dismissTransfer(id)}
                   />
                 ))}
               </ul>

@@ -42,6 +42,12 @@ export const AUTH_TIMEOUT_MS = 5 * 60 * 1000;
 export const RESUME_TIMEOUT_MS = 5 * 60 * 1000;
 /** Upper bound for the tombstone set so teardown bookkeeping can never grow unbounded. */
 const MAX_BATCH_TOMBSTONES = 512;
+/**
+ * Upper bound for retryable-failure records. Records hold a reference to the
+ * original File (disk-backed, cheap) plus the send options; zipped bundles
+ * are in-memory blobs, so the cap keeps worst-case memory bounded.
+ */
+const MAX_RETRYABLE_RECORDS = 50;
 
 export interface TransferEngineEvents {
   onTransferUpdate: (item: TransferItem) => void;
@@ -205,6 +211,8 @@ export class TransferEngine {
    * submission must never resurrect a dead batch. Bounded by MAX_BATCH_TOMBSTONES.
    */
   private readonly batchTombstones = new Set<string>();
+  /** transferId -> everything needed to re-offer a failed transfer. */
+  private readonly retryable = new Map<string, { entry: OutgoingEntry; options: SendOptions }>();
   private disposed = false;
   private readonly chunkSource: ChunkSource;
   private batchCounter = 0;
@@ -321,7 +329,10 @@ export class TransferEngine {
     // 1. Consent: nothing flows until the receiver accepts.
     const offer = { type: 'offer' as const, batchId, secure: options.password !== null, items: metas };
     if (offerByteSize(offer) > MAX_OFFER_BYTES) {
-      this.failBatchLocally(metas, 'The file list is too large for one batch. Send fewer files at once.');
+      this.failBatchLocally(metas, 'The file list is too large for one batch. Send fewer files at once.', {
+        items,
+        options,
+      });
       return;
     }
     // Sender-side feedback: every offered item shows as pending consent.
@@ -363,6 +374,16 @@ export class TransferEngine {
     }
     if (accepted.length === 0) return;
 
+    // Failed accepted items keep everything needed to re-offer them, so the
+    // UI can offer a one-click Retry.
+    const rememberFailedRetries = () => {
+      for (const entry of accepted) {
+        if (entry.item.status === 'failed') {
+          this.rememberRetryable(entry.entry, options, entry.item.transferId);
+        }
+      }
+    };
+
     // Secure batches: the consent card must not keep saying "waiting for the
     // receiving device to accept" while the password handshake runs.
     if (options.password !== null) {
@@ -391,6 +412,7 @@ export class TransferEngine {
               : 'The password step was not completed on the receiving device.';
             this.emit(pending, true);
           }
+          if (!locallyCancelled) rememberFailedRetries();
           return;
         }
         // Arm the result waiter BEFORE sending the verify frame: frame
@@ -409,6 +431,7 @@ export class TransferEngine {
               : 'The password step was not completed on the receiving device.';
             this.emit(pending, true);
           }
+          if (!locallyCancelled) rememberFailedRetries();
           return;
         }
         this.peer.sendText(serializeControl({ type: 'auth-verify', batchId, proof: [...proof] }));
@@ -425,6 +448,7 @@ export class TransferEngine {
             pending.error = 'The receiving device reported the password did not match.';
             this.emit(pending, true);
           }
+          rememberFailedRetries();
           return;
         }
         // Otherwise the receiver is retrying: wait for its next challenge.
@@ -443,14 +467,21 @@ export class TransferEngine {
     } finally {
       releaseGate();
     }
+    rememberFailedRetries();
   }
 
-  private failBatchLocally(metas: FileMeta[], message: string): void {
-    for (const meta of metas) {
+  private failBatchLocally(
+    metas: FileMeta[],
+    message: string,
+    retry?: { items: OutgoingEntry[]; options: SendOptions },
+  ): void {
+    for (const [index, meta] of metas.entries()) {
       const item = this.makeItem(generateTransferId(), meta.name, meta.size, 'outgoing');
       item.status = 'failed';
       item.error = message;
       this.emit(item, true);
+      const entry = retry?.items[index];
+      if (retry && entry) this.rememberRetryable(entry, retry.options, item.transferId);
     }
   }
 
@@ -1396,6 +1427,37 @@ export class TransferEngine {
     this.batchTombstones.add(batchId);
   }
 
+  /** Remembers how to re-offer a failed transfer (bounded FIFO). */
+  private rememberRetryable(entry: OutgoingEntry, options: SendOptions, transferId: string): void {
+    if (this.disposed) return;
+    if (this.retryable.size >= MAX_RETRYABLE_RECORDS) {
+      const oldest = this.retryable.keys().next().value;
+      if (oldest !== undefined) this.retryable.delete(oldest);
+    }
+    this.retryable.set(transferId, { entry, options });
+  }
+
+  /**
+   * Re-offers a previously failed outgoing transfer as a brand-new batch.
+   * The failed row stays in the list for reference; the retry appears as a
+   * new transfer with a fresh consent offer. Returns false when there is no
+   * retryable record or the channel is closed.
+   */
+  retryTransfer(transferId: string): boolean {
+    if (this.disposed || !this.peer.isChannelOpen()) return false;
+    const record = this.retryable.get(transferId);
+    if (!record) return false;
+    this.retryable.delete(transferId);
+    return this.enqueue([record.entry], record.options);
+  }
+
+  /** Drops per-transfer bookkeeping (retry record, meter, emit timestamps). */
+  forgetTransfer(transferId: string): void {
+    this.retryable.delete(transferId);
+    this.meters.delete(transferId);
+    this.emitTimes.delete(transferId);
+  }
+
   // ---- shared ------------------------------------------------------------
 
   private emit(item: TransferItem, force: boolean): void {
@@ -1502,6 +1564,7 @@ export class TransferEngine {
     this.earlyChallenges.clear();
     this.earlyResults.clear();
     this.batchTombstones.clear();
+    this.retryable.clear();
     this.queue.length = 0;
     this.chunkSource.dispose();
   }

@@ -334,6 +334,17 @@ p {
   background: var(--danger-soft);
 }
 
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .btn-lg {
   padding: 14px 28px;
   font-size: 1.05rem;

@@ -1,4 +1,4 @@
-import { Download, FileDown, FileUp, Lock, Archive, Pause, Play, X } from 'lucide-react';
+import { Download, FileDown, FileUp, Lock, Archive, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
 import type { TransferItem } from '../types';
 import { formatBytes, formatDuration, formatPercent, formatSpeed } from '../utils/format';
 import { useEffect, useState } from 'react';
@@ -9,6 +9,10 @@ interface Props {
   onCancel: (transferId: string) => void;
   onPause?: (transferId: string) => void;
   onResume?: (transferId: string) => void;
+  /** Re-offers a failed outgoing transfer as a new batch. */
+  onRetry?: (transferId: string) => void;
+  /** Removes a terminal (completed/failed/cancelled) row from the list. */
+  onDismiss?: (transferId: string) => void;
 }
 
 function statusLabel(item: TransferItem): string {
@@ -80,10 +84,11 @@ function useTick(active: boolean): void {
   }, [active]);
 }
 
-export function TransferItemCard({ item, stats, onCancel, onPause, onResume }: Props) {
+export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onRetry, onDismiss }: Props) {
   useTick(item.status === 'active');
   const percent = formatPercent(item.bytesTransferred, item.size);
   const isActive = item.status === 'active' || item.status === 'queued';
+  const isTerminal = item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled';
   const Icon = item.direction === 'outgoing' ? FileUp : FileDown;
   const peerLabel = item.peerName ?? 'the other device';
 
@@ -171,6 +176,26 @@ export function TransferItemCard({ item, stats, onCancel, onPause, onResume }: P
             aria-label={`Resume transfer of ${item.name}`}
           >
             <Play size={14} aria-hidden /> Resume
+          </button>
+        )}
+        {item.direction === 'outgoing' && item.status === 'failed' && onRetry && (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={() => onRetry(item.transferId)}
+            aria-label={`Retry transfer of ${item.name}`}
+          >
+            <RotateCcw size={14} aria-hidden /> Retry
+          </button>
+        )}
+        {isTerminal && onDismiss && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => onDismiss(item.transferId)}
+            aria-label={`Remove ${item.name} from the list`}
+          >
+            <Trash2 size={14} aria-hidden /> Remove
           </button>
         )}
         {isActive && (

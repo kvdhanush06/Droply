@@ -608,6 +608,32 @@ export class RoomSession {
     }
   }
 
+  /**
+   * Re-offers a failed outgoing transfer to its original peer as a new batch.
+   * Returns false when the item cannot be retried (unknown, not failed, or
+   * the peer is gone).
+   */
+  retryTransfer(transferId: string): boolean {
+    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    if (!item || item.direction !== 'outgoing' || item.status !== 'failed') return false;
+    const bundle = this.peers.get(item.peerId);
+    if (!bundle) return false;
+    return bundle.engine.retryTransfer(transferId);
+  }
+
+  /**
+   * Removes a terminal transfer row from the list (user dismiss). Active and
+   * queued transfers must be cancelled first. Frees the download object URL
+   * and the engine's per-transfer bookkeeping.
+   */
+  dismissTransfer(transferId: string): void {
+    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    if (!item || !isTerminalStatus(item.status)) return;
+    if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
+    this.peers.get(item.peerId)?.engine.forgetTransfer(transferId);
+    this.setSnapshot({ transfers: this.snapshot.transfers.filter((t) => t.transferId !== transferId) });
+  }
+
   /** Revokes the object URL of a completed incoming transfer. */
   revokeDownloadUrl(transferId: string): void {
     const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
