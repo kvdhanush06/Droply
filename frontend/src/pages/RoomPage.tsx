@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X } from 'lucide-react';
+import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X, RotateCcw, Activity } from 'lucide-react';
+import { RoomCountdown } from '../components/RoomCountdown';
+import { ConnectionDiagnosticsPanel } from '../components/ConnectionDiagnosticsPanel';
 import { MAX_CONCURRENT_TRANSFERS } from '../services/transfer/constants';
 import { useRoomSession } from '../hooks/useRoomSession';
 import { normalizeRoomCode } from '../utils/roomCode';
@@ -353,6 +355,22 @@ export function RoomPage() {
   const ready = snapshot.status === 'ready';
   const showPairing = snapshot.status === 'waiting' || snapshot.status === 'connecting-peers' || ready;
 
+  // "New room": leaves the current room, creates a fresh one (fresh code and
+  // QR), and swaps the URL without a full page reload.
+  const creatingNewRoom = useRef(false);
+  const startNewRoom = () => {
+    creatingNewRoom.current = true;
+    session.leaveRoom();
+    session.createRoom();
+  };
+  useEffect(() => {
+    if (!creatingNewRoom.current) return;
+    if (snapshot.roomId && snapshot.roomId !== roomId) {
+      creatingNewRoom.current = false;
+      navigate(`/room/${snapshot.roomId}`, { replace: true });
+    }
+  }, [snapshot.roomId, roomId, navigate]);
+
   const onFiles = (files: File[]) => {
     if (passwordEnabled) {
       // Ask for the password in the custom dialog before anything is sent.
@@ -410,18 +428,26 @@ export function RoomPage() {
           <h1 id="room-heading" style={{ marginBottom: 4 }}>
             Room <span className="room-code">{snapshot.roomId ?? roomId}</span>
           </h1>
-          <StatusBadge status={snapshot.status} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <StatusBadge status={snapshot.status} />
+            <RoomCountdown expiresAt={snapshot.expiresAt} />
+          </div>
         </div>
-        <button
-          type="button"
-          className="btn btn-outline btn-sm"
-          onClick={() => {
-            session.leaveRoom();
-            navigate('/');
-          }}
-        >
-          <Home size={14} aria-hidden /> Leave room
-        </button>
+        <div className="share-row">
+          <button type="button" className="btn btn-outline btn-sm" onClick={startNewRoom}>
+            <RotateCcw size={14} aria-hidden /> New room
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              session.leaveRoom();
+              navigate('/');
+            }}
+          >
+            <Home size={14} aria-hidden /> Leave room
+          </button>
+        </div>
       </div>
 
       {snapshot.status === 'error' && (
@@ -687,6 +713,14 @@ export function RoomPage() {
                   <span className="hint" style={{ margin: 0 }}>
                     {peer.state === 'connected' ? 'connected' : peer.state}
                   </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => session.disconnectPeer(peer.peerId)}
+                    aria-label={`Disconnect from ${peer.name ?? shortPeerId(peer.peerId)}`}
+                  >
+                    Disconnect
+                  </button>
                 </li>
               ))}
             </ul>
@@ -695,6 +729,18 @@ export function RoomPage() {
                 Only this device is here. Open the room link on another device to connect.
               </p>
             )}
+            <details className="diag-details" style={{ marginTop: 'var(--space-3)' }}>
+              <summary style={{ cursor: 'pointer' }}>
+                <Activity size={14} aria-hidden style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                Connection details
+              </summary>
+              <ConnectionDiagnosticsPanel session={session} peers={snapshot.peers} />
+              {snapshot.reconnectAttempts > 0 && (
+                <p className="hint" style={{ marginTop: 'var(--space-2)' }}>
+                  Signaling reconnect attempt {snapshot.reconnectAttempts} of 6.
+                </p>
+              )}
+            </details>
           </section>
 
           <HistoryPanel />

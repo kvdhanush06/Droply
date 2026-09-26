@@ -1,4 +1,4 @@
-import type { IceServerConfig, PeerConnectionState } from '../../types';
+import type { ConnectionDiagnostics, IceServerConfig, PeerConnectionState } from '../../types';
 import { TRANSFER_PROTOCOL } from '../transfer/protocol';
 
 const ICE_RESTART_DELAY_MS = 4000;
@@ -56,6 +56,70 @@ export class PeerConnection {
 
   isChannelOpen(): boolean {
     return this.channel !== null && this.channel.readyState === 'open';
+  }
+
+  /**
+   * Transport health snapshot for the diagnostics panel: connection, ICE and
+   * DTLS states plus the candidate pair currently carrying traffic, so users
+   * can tell a direct path from a TURN relay and see the round-trip time.
+   */
+  async getDiagnostics(): Promise<ConnectionDiagnostics> {
+    const pc = this.pc;
+    if (!pc || this.closed) {
+      return { connectionState: this.closed ? 'closed' : 'new', iceConnectionState: 'unknown', dtlsState: null, candidatePair: null };
+    }
+    const base: ConnectionDiagnostics = {
+      connectionState: pc.connectionState,
+      iceConnectionState: pc.iceConnectionState,
+      dtlsState: null,
+      candidatePair: null,
+    };
+    let stats: RTCStatsReport;
+    try {
+      stats = await pc.getStats();
+    } catch {
+      return base;
+    }
+    let selectedPair: Record<string, unknown> | null = null;
+    const candidates = new Map<string, Record<string, unknown>>();
+    stats.forEach((report) => {
+      const r = report as unknown as Record<string, unknown>;
+      if (r.type === 'local-candidate' || r.type === 'remote-candidate') {
+        candidates.set(String(r.id), r);
+        return;
+      }
+      if (r.type !== 'candidate-pair') return;
+      const isSucceeded = r.state === 'succeeded';
+      const isSelected = r.selected === true || r.nominated === true;
+      if (isSucceeded && isSelected) selectedPair = r;
+    });
+    if (!selectedPair) {
+      stats.forEach((report) => {
+        const r = report as unknown as Record<string, unknown>;
+        if (r.type === 'candidate-pair' && r.state === 'succeeded') selectedPair = r;
+      });
+    }
+    if (!selectedPair) return base;
+    const pair = selectedPair as Record<string, unknown>;
+    const local = candidates.get(String(pair.localCandidateId)) ?? null;
+    const remote = candidates.get(String(pair.remoteCandidateId)) ?? null;
+    const kind = (() => {
+      const l = local?.candidateType as string | undefined;
+      const rm = remote?.candidateType as string | undefined;
+      if (l === 'relay' || rm === 'relay') return 'relay' as const;
+      if (l !== undefined && rm !== undefined) return 'direct' as const;
+      return 'unknown' as const;
+    })();
+    const rtt = typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime * 1000 : null;
+    return {
+      ...base,
+      candidatePair: {
+        kind,
+        localCandidateType: (local?.candidateType as string | undefined) ?? null,
+        remoteCandidateType: (remote?.candidateType as string | undefined) ?? null,
+        currentRoundTripTimeMs: rtt !== null ? Math.round(rtt) : null,
+      },
+    };
   }
 
   /** The polite side (joiner) waits for the channel created by the impolite side. */

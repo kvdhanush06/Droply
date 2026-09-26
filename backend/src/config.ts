@@ -31,6 +31,8 @@ export interface AppConfig {
   maxWsMessageBytes: number;
   maxMalformedMessages: number;
   heartbeatIntervalMs: number;
+  /** How often room TTL refreshes are pushed to connected clients. */
+  ttlBroadcastIntervalMs: number;
   rateLimits: RateLimitConfig;
   iceServers: IceServerConfig[];
   staticDir: string;
@@ -123,6 +125,7 @@ const envSchema = z.object({
   MAX_WS_MESSAGE_BYTES: intSetting(1024, 1024 * 1024),
   MAX_MALFORMED_MESSAGES: intSetting(1, 100),
   HEARTBEAT_INTERVAL_MS: intSetting(5000, 300000),
+  TTL_BROADCAST_INTERVAL_MS: intSetting(5000, 600000),
   RATE_LIMIT_CONNECTIONS_PER_MINUTE: intSetting(1, 100000),
   RATE_LIMIT_ROOM_CREATES_PER_MINUTE: intSetting(1, 100000),
   RATE_LIMIT_ROOM_JOINS_PER_MINUTE: intSetting(1, 100000),
@@ -219,6 +222,7 @@ export function loadConfig(
     maxWsMessageBytes: e.MAX_WS_MESSAGE_BYTES ?? 64 * 1024,
     maxMalformedMessages: e.MAX_MALFORMED_MESSAGES ?? 5,
     heartbeatIntervalMs: e.HEARTBEAT_INTERVAL_MS ?? 30000,
+    ttlBroadcastIntervalMs: e.TTL_BROADCAST_INTERVAL_MS ?? 60_000,
     rateLimits: {
       connectionsPerMinute: e.RATE_LIMIT_CONNECTIONS_PER_MINUTE ?? 120,
       roomCreatesPerMinute: e.RATE_LIMIT_ROOM_CREATES_PER_MINUTE ?? 30,

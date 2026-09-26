@@ -97,6 +97,11 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
     case 'room-expired':
       return typeof msg.roomId === 'string' ? { type: 'room-expired', roomId: msg.roomId } : null;
 
+    case 'room-ttl':
+      if (typeof msg.roomId !== 'string' || !ROOM_ID_PATTERN.test(msg.roomId)) return null;
+      if (typeof msg.expiresAt !== 'number' || !Number.isFinite(msg.expiresAt)) return null;
+      return { type: 'room-ttl', roomId: msg.roomId, expiresAt: msg.expiresAt };
+
     case 'error': {
       if (typeof msg.code !== 'string' || !ERROR_CODES.has(msg.code)) return null;
       const message = typeof msg.message === 'string' ? msg.message.slice(0, 500) : 'Something went wrong.';

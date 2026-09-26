@@ -76,6 +76,13 @@ export interface RoomExpiredMessage {
   roomId: string;
 }
 
+/** Periodic TTL refresh so clients can render an honest expiration countdown. */
+export interface RoomTtlMessage {
+  type: 'room-ttl';
+  roomId: string;
+  expiresAt: number;
+}
+
 export interface ErrorMessage {
   type: 'error';
   code: ErrorCode;
@@ -89,6 +96,7 @@ export type ServerMessage =
   | PeerLeftMessage
   | SignalMessage
   | RoomExpiredMessage
+  | RoomTtlMessage
   | ErrorMessage;
 
 export interface ValidCreateRoom {

@@ -1,4 +1,5 @@
 import type {
+  ConnectionDiagnostics,
   IceServerConfig,
   PeerConnectionState,
   PeerInfo,
@@ -30,6 +31,8 @@ export interface RoomSnapshot {
   passwordPrompts: PasswordPromptEntry[];
   errorMessage: string | null;
   expiresAt: number | null;
+  /** Current signaling reconnect attempt (0 = connected fine). */
+  reconnectAttempts: number;
   /** All device names in the room (for uniqueness checking) */
   deviceNamesInRoom: Record<string, string>;
   /** Error message for name conflict */
@@ -71,6 +74,7 @@ const INITIAL_SNAPSHOT: RoomSnapshot = {
   passwordPrompts: [],
   errorMessage: null,
   expiresAt: null,
+  reconnectAttempts: 0,
   deviceNamesInRoom: {},
   nameConflictError: null,
   zipProgress: null,
@@ -187,6 +191,7 @@ export class RoomSession {
       onStateChange: (state) => {
         if (state === 'open') {
           this.reconnectAttempts = 0;
+          if (this.snapshot.reconnectAttempts !== 0) this.setSnapshot({ reconnectAttempts: 0 });
           if (withName) this.signaling?.send(withName);
           return;
         }
@@ -219,7 +224,7 @@ export class RoomSession {
     }
     const delay = RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempts, RECONNECT_DELAYS_MS.length - 1)]!;
     this.reconnectAttempts += 1;
-    this.setSnapshot({ status: 'reconnecting', errorMessage: null });
+    this.setSnapshot({ status: 'reconnecting', errorMessage: null, reconnectAttempts: this.reconnectAttempts });
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (this.disposed || this.intentionalClose) return;
@@ -278,6 +283,13 @@ export class RoomSession {
 
       case 'peer-left':
         this.removePeer(message.peerId);
+        return;
+
+      case 'room-ttl':
+        // The server refreshes the TTL on activity; keep the countdown honest.
+        if (message.roomId === this.snapshot.roomId && message.expiresAt !== this.snapshot.expiresAt) {
+          this.setSnapshot({ expiresAt: message.expiresAt });
+        }
         return;
 
       case 'signal':
@@ -715,6 +727,26 @@ export class RoomSession {
     const bundle = item ? this.peers.get(item.peerId) : undefined;
     if (!item || !bundle) return { bytesPerSecond: 0, etaSeconds: null };
     return bundle.engine.statsFor(item.transferId, item.bytesTransferred, item.size);
+  }
+
+  /**
+   * Explicitly closes the link to one peer (user "Disconnect" action). The
+   * peer stays in the room on the server; the WebRTC connection is torn down
+   * locally and its pending offers/prompts are cleared.
+   */
+  disconnectPeer(peerId: string): void {
+    this.removePeer(peerId);
+  }
+
+  /** Transport health snapshot for one peer, for the diagnostics panel. */
+  async getDiagnostics(peerId: string): Promise<ConnectionDiagnostics | null> {
+    const bundle = this.peers.get(peerId);
+    if (!bundle) return null;
+    try {
+      return await bundle.connection.getDiagnostics();
+    } catch {
+      return null;
+    }
   }
 
   /** Leaves the room and tears down all state. */

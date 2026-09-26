@@ -39,6 +39,7 @@ export type SignalingIncoming =
   | { type: 'room-joined'; roomId: string; peerId: string; peers: string[]; expiresAt: number; deviceNames?: Record<string, string> }
   | { type: 'peer-joined'; peerId: string; deviceName?: string }
   | { type: 'peer-left'; peerId: string }
+  | { type: 'room-ttl'; roomId: string; expiresAt: number }
   | { type: 'signal'; from: string; sdp?: string; candidate?: RTCIceCandidateInit | null }
   | { type: 'room-expired'; roomId: string }
   | { type: 'error'; code: SignalingErrorCode; message: string };
@@ -59,6 +60,21 @@ export interface PeerInfo {
   state: PeerConnectionState;
   /** Self-declared device name exchanged over the data channel (untrusted). */
   name: string | null;
+}
+
+/** Snapshot of one peer's transport health, surfaced in the diagnostics panel. */
+export interface ConnectionDiagnostics {
+  connectionState: string;
+  iceConnectionState: string;
+  dtlsState: string | null;
+  /** Summary of the ICE pair currently carrying the traffic. */
+  candidatePair: {
+    /** 'relay' means TURN is in use; 'direct' is any host/srflx/prflx path. */
+    kind: 'direct' | 'relay' | 'unknown';
+    localCandidateType: string | null;
+    remoteCandidateType: string | null;
+    currentRoundTripTimeMs: number | null;
+  } | null;
 }
 
 export type RoomStatus =

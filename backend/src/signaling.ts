@@ -101,6 +101,7 @@ export class SignalingServer {
   private readonly roomCreateLimiter: KeyedRateLimiter;
   private readonly roomJoinLimiter: KeyedRateLimiter;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private ttlBroadcastTimer: NodeJS.Timeout | null = null;
 
   constructor(options: SignalingOptions) {
     this.config = options.config;
@@ -126,6 +127,21 @@ export class SignalingServer {
 
     this.heartbeatTimer = setInterval(() => this.heartbeat(), this.config.heartbeatIntervalMs);
     this.heartbeatTimer.unref();
+
+    // Push the current room TTL to members so their expiration countdown is
+    // honest. Activity extends the TTL server-side between broadcasts, so a
+    // stale value always under-counts the remaining time (safe direction).
+    this.ttlBroadcastTimer = setInterval(() => this.broadcastRoomTtl(), this.config.ttlBroadcastIntervalMs);
+    this.ttlBroadcastTimer.unref();
+  }
+
+  private broadcastRoomTtl(): void {
+    for (const client of this.clients) {
+      if (client.roomId === null) continue;
+      const room = this.rooms.getRoom(client.roomId);
+      if (!room) continue;
+      this.send(client, { type: 'room-ttl', roomId: room.id, expiresAt: room.expiresAt });
+    }
   }
 
   /** Called from the HTTP server's 'upgrade' event. */
@@ -402,6 +418,10 @@ export class SignalingServer {
 
   /** Stops heartbeats and closes every connection gracefully. */
   close(): void {
+    if (this.ttlBroadcastTimer) {
+      clearInterval(this.ttlBroadcastTimer);
+      this.ttlBroadcastTimer = null;
+    }
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
