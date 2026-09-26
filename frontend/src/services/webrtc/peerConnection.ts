@@ -240,6 +240,19 @@ export class PeerConnection {
     }
   }
 
+  /**
+   * Best-effort hint that the underlying network changed (online event,
+   * connection-type change). The browser may re-probe the current path; the
+   * impolite side still runs the full ICE-restart fallback on 'failed'.
+   */
+  hintIceRestart(): void {
+    try {
+      this.pc?.restartIce();
+    } catch {
+      /* restartIce is unavailable on some engines; the failed fallback covers us */
+    }
+  }
+
   private startIceRestart(): void {
     this.restarting = true;
     void this.createAndSendOffer({ iceRestart: true });

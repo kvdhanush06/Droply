@@ -47,6 +47,8 @@ interface PeerBundle {
   connection: PeerConnection;
   engine: TransferEngine;
   state: PeerConnectionState;
+  /** False when this side initiated (sends offers, receives answers). */
+  polite: boolean;
   /** Device name announced by the peer over the data channel. */
   peerName: string | null;
   /** Parked batches waiting to be re-offered on a fresh link. */
@@ -96,7 +98,6 @@ export class RoomSession {
   private readonly iceServers: IceServerConfig[];
   private readonly peers = new Map<string, PeerBundle>();
   private readonly listeners = new Set<Listener>();
-  private isHost = false;
   private disposed = false;
   private snapshot: RoomSnapshot = INITIAL_SNAPSHOT;
   private readonly initialMessage: { type: 'create-room' } | { type: 'join-room'; roomId: string } | null = null;
@@ -107,12 +108,54 @@ export class RoomSession {
   private wakeLock: { release: () => Promise<void> } | null = null;
   /** How many files stream in parallel per peer (1–3). */
   private concurrentTransfers: number = DEFAULT_CONCURRENT_TRANSFERS;
+  /** True while a reconnect in progress is re-joining an existing room. */
+  private rejoining = false;
+  /** Batches captured from a dead session, re-offered on the next link. */
+  private migratingBatches: { entries: OutgoingEntry[]; options: SendOptions }[] = [];
 
   constructor(signalingUrl: string, iceServers: IceServerConfig[]) {
     this.signalingUrl = signalingUrl;
     this.iceServers = iceServers;
     void this.initialMessage;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleNetworkOnline);
+      window.addEventListener('offline', this.handleNetworkOffline);
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
   }
+
+  private handleNetworkOnline = (): void => {
+    if (this.disposed || this.intentionalClose) return;
+    if (this.snapshot.roomId === null) return;
+    // Network is back: reconnect immediately instead of waiting out the
+    // backoff, hint ICE restarts on broken links, and resume parked work.
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (!this.signaling || !this.signaling.isOpen()) {
+      this.reconnectAttempts = 0;
+      this.connectSignaling();
+    }
+    for (const bundle of this.peers.values()) {
+      if (bundle.state === 'failed' || bundle.state === 'disconnected') {
+        bundle.connection.hintIceRestart();
+      }
+    }
+  };
+
+  private handleNetworkOffline = (): void => {
+    if (this.disposed || this.intentionalClose) return;
+    if (this.snapshot.roomId === null) return;
+    this.setSnapshot({ errorMessage: 'Your network connection was lost. Waiting for it to return…' });
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+    if (this.wakeLock !== null) return;
+    const anyActive = [...this.peers.values()].some((bundle) => bundle.engine.hasActiveWork());
+    if (anyActive) void this.acquireWakeLock();
+  };
 
   /** Replaces the ICE server list (takes effect for newly created peers). */
   updateIceServers(iceServers: IceServerConfig[]): void {
@@ -137,7 +180,6 @@ export class RoomSession {
       return;
     }
     this.reset();
-    this.isHost = true;
     this.pendingInitial = { type: 'create-room' };
     this.connectSignaling();
   }
@@ -148,7 +190,6 @@ export class RoomSession {
       return;
     }
     this.reset();
-    this.isHost = false;
     this.pendingInitial = { type: 'join-room', roomId };
     this.connectSignaling();
   }
@@ -182,10 +223,18 @@ export class RoomSession {
   private connectSignaling(): void {
     this.setSnapshot({ status: 'connecting', errorMessage: null });
     const initial = this.pendingInitial;
+    // Reconnection of a live session: the server frees our seat when the
+    // socket drops, so re-JOIN the same room (re-creating it would fork a
+    // fresh room id and strand the other members).
+    let effective = initial;
+    if (initial && this.snapshot.roomId !== null) {
+      effective = { type: 'join-room', roomId: this.snapshot.roomId };
+      this.rejoining = true;
+    }
     // The device name travels with create/join so the server can enforce
     // per-room uniqueness before this device is ever added to the room.
     const name = this.snapshot.deviceName ?? undefined;
-    const withName = initial ? { ...initial, ...(name ? { deviceName: name } : {}) } : null;
+    const withName = effective ? { ...effective, ...(name ? { deviceName: name } : {}) } : null;
     this.signaling = new SignalingClient(this.signalingUrl, {
       onMessage: (message) => this.handleSignalingMessage(message),
       onStateChange: (state) => {
@@ -247,23 +296,36 @@ export class RoomSession {
 });
         return;
 
-      case 'room-joined':
+      case 'room-joined': {
+        const rejoining = this.rejoining;
+        this.rejoining = false;
+        if (rejoining) {
+          // The old peer links are dead and their seats were freed
+          // server-side when the sockets dropped: capture parked work and
+          // tear the stale bundles down so fresh ones can be built.
+          for (const bundle of this.peers.values()) {
+            const parked = bundle.pendingBatches.splice(0, bundle.pendingBatches.length);
+            this.migratingBatches.push(...parked, ...bundle.engine.drainParkedTransfers());
+          }
+          this.teardownPeers();
+        }
         this.setSnapshot({
           status: 'connecting-peers',
           roomId: message.roomId,
           selfPeerId: message.peerId,
           expiresAt: message.expiresAt || null,
           deviceNamesInRoom: message.deviceNames || {},
-  nameConflictError: null,
-  zipProgress: null,
-});
+          nameConflictError: null,
+          zipProgress: null,
+        });
         for (const peerId of message.peers) {
-          // Existing members initiate; this joiner is polite. Queued
-          // remotely-initiated signals (if any) are adopted lazily.
-          void this.ensurePolitePeer(peerId);
+          // Symmetric tie-break: the lexicographically smaller peer id
+          // initiates, so exactly one side offers per pair (no glare).
+          this.ensurePeer(peerId, !this.selfInitiates(message.peerId, peerId));
         }
         this.updateAggregateStatus();
         return;
+      }
 
       case 'peer-joined': {
         // Remember the newcomer's server-verified device name so the device
@@ -273,11 +335,13 @@ export class RoomSession {
             deviceNamesInRoom: { ...this.snapshot.deviceNamesInRoom, [message.peerId]: message.deviceName },
           });
         }
-        // We were already in the room, so we initiate toward the newcomer.
-        // If that peer somehow already created its connection toward us
-        // (late peer-joined), the existing bundle wins and no second
-        // connection is created.
-        this.ensurePeer(message.peerId, false);
+        // We initiate toward the newcomer only when our peer id sorts
+        // first; otherwise they initiate and we wait politely. If that peer
+        // somehow already created its connection toward us (late
+        // peer-joined), the existing bundle wins and no second connection
+        // is created.
+        const myId = this.snapshot.selfPeerId;
+        this.ensurePeer(message.peerId, myId === null || !this.selfInitiates(myId, message.peerId));
         return;
       }
 
@@ -340,6 +404,7 @@ export class RoomSession {
 
     const bundle = {} as PeerBundle;
     bundle.state = 'new';
+    bundle.polite = polite;
     bundle.peerName = null;
     bundle.pendingBatches = [];
 
@@ -381,6 +446,10 @@ export class RoomSession {
         for (const batch of parked) {
           bundle.engine.enqueue(batch.entries, batch.options);
         }
+        const migrating = this.migratingBatches.splice(0, this.migratingBatches.length);
+        for (const batch of migrating) {
+          bundle.engine.enqueue(batch.entries, batch.options);
+        }
       },
     });
 
@@ -419,26 +488,23 @@ export class RoomSession {
   }
 
   /**
-   * Creates the lazy receiver-side half of a connection for a peer we have
-   * not heard a peer-joined for yet. Returns immediately when the peer is
-   * already known (e.g. we initiated first), so offer races cannot duplicate
-   * a connection.
+   * True when THIS device should be the initiator toward `peerId`:
+   * the lexicographically smaller peer id breaks the glare deterministically.
    */
-  private ensurePolitePeer(peerId: string): void {
-    if (this.peers.has(peerId)) return;
-    this.ensurePeer(peerId, true);
+  private selfInitiates(selfPeerId: string, peerId: string): boolean {
+    return selfPeerId < peerId;
   }
 
   private async handleSignal(from: string, sdp?: string, candidate?: RTCIceCandidateInit | null): Promise<void> {
     // Adopt the connection lazily if the signal arrived before any
-    // peer-joined for it. Whoever's offer exists determines the initiator:
-    // offers received here are always answered (polite), answers complete
-    // the offer we sent.
+    // peer-joined for it. Roles are per-bundle, not per-session: a bundle
+    // this side initiated (impolite) receives answers; anything else
+    // receives offers.
+    const existing = this.peers.get(from);
     const bundle = this.ensurePeer(from, true);
     try {
       if (sdp !== undefined) {
-        // The host only ever receives answers; everyone else receives offers.
-        if (this.isHost) {
+        if (existing && existing.polite === false) {
           await bundle.connection.handleAnswer(sdp);
         } else {
           await bundle.connection.handleOffer(sdp);
@@ -758,6 +824,11 @@ export class RoomSession {
   dispose(): void {
     this.disposed = true;
     this.intentionalClose = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleNetworkOnline);
+      window.removeEventListener('offline', this.handleNetworkOffline);
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -955,6 +1026,8 @@ export class RoomSession {
     this.signaling?.close();
     this.signaling = null;
     this.pendingInitial = null;
+    this.rejoining = false;
+    this.migratingBatches = [];
     for (const item of this.snapshot.transfers) {
       if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
     }

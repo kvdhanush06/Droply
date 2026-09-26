@@ -43,6 +43,12 @@ export const OFFER_TIMEOUT_MS = 10 * 60 * 1000;
 export const AUTH_TIMEOUT_MS = 5 * 60 * 1000;
 /** Pause auto-expiry: paused transfers fail if the link never returns. */
 export const RESUME_TIMEOUT_MS = 5 * 60 * 1000;
+/**
+ * How long the sender waits for the receiver's file-offset alignment reply
+ * after re-announcing a resumed transfer. On timeout it continues from its
+ * own offset (receiver has no state - it will validate completeness).
+ */
+export const RESUME_ALIGN_TIMEOUT_MS = 15_000;
 /** Upper bound for the tombstone set so teardown bookkeeping can never grow unbounded. */
 const MAX_BATCH_TOMBSTONES = 512;
 /**
@@ -117,6 +123,8 @@ interface OutgoingState {
   notifyAck: (() => void) | null;
   key: AesKey | null;
   resumeTimer: number | null;
+  /** Wakes the send loop waiting for the receiver's resume alignment. */
+  offsetWaiter: ((offset: number | null) => void) | null;
 }
 
 interface IncomingState {
@@ -228,6 +236,8 @@ export class TransferEngine {
   private readonly batchTombstones = new Set<string>();
   /** transferId -> everything needed to re-offer a failed transfer. */
   private readonly retryable = new Map<string, { entry: OutgoingEntry; options: SendOptions }>();
+  /** transferId -> original enrollment context for parked-work migration. */
+  private readonly streamContext = new Map<string, { entry: OutgoingEntry; options: SendOptions }>();
   private disposed = false;
   private readonly chunkSource: ChunkSource;
   private batchCounter = 0;
@@ -298,6 +308,7 @@ export class TransferEngine {
       void this.streamItem(next!.batchId, next!.entry, next!.meta, next!.key, next!.transferId, next!.item).finally(
         () => {
           this.activeStreams -= 1;
+          this.streamContext.delete(next!.transferId);
           if (next!.item.status === 'failed') {
             this.rememberRetryable(next!.entry, next!.options, next!.transferId);
           }
@@ -524,6 +535,7 @@ export class TransferEngine {
       if (this.disposed || !this.peer.isChannelOpen() || this.transferCount >= MAX_TRANSFERS_PER_SESSION) return;
       acceptedEntry.item.queuedForStream = true;
       this.emit(acceptedEntry.item, true);
+      this.streamContext.set(acceptedEntry.transferId, { entry: acceptedEntry.entry, options });
       this.streamWaitlist.push({
         batchId,
         entry: acceptedEntry.entry,
@@ -717,6 +729,9 @@ export class TransferEngine {
         return;
       case 'file-end':
         this.onFileEnd(message.transferId);
+        return;
+      case 'file-offset':
+        this.onFileOffset(message.transferId, message.offset);
         return;
       case 'transfer-ack':
         this.onAck(message.transferId);
@@ -1006,18 +1021,41 @@ export class TransferEngine {
     }
     const existing = this.incoming.get(message.transferId);
     if (existing) {
-      // Resume: the sender restarted a transfer we already know about.
+      // Resume: the sender restarted a transfer we already know about. Keep
+      // the received prefix and tell the sender exactly where to continue so
+      // no gap can open across the dropped link.
       existing.paused = false;
       if (existing.resumeTimer !== null) {
         window.clearTimeout(existing.resumeTimer);
         existing.resumeTimer = null;
       }
+      existing.item.error = null;
+      this.emit(existing.item, true);
+      this.replyFileOffset(message.transferId, existing.item.bytesTransferred);
       return;
     }
     if (this.incoming.size >= MAX_ITEMS_PER_PEER) return;
     const item = this.makeItem(message.transferId, message.file.name, message.file.size, 'incoming');
     if (message.file.relativePath) item.name = message.file.relativePath;
-    item.bytesTransferred = message.offset;
+    if (message.offset > 0) {
+      // The sender is resuming but we hold no state for this transfer (e.g.
+      // the page was reloaded). Answer with offset 0 so it restarts the file
+      // from the beginning instead of leaving a hole.
+      item.bytesTransferred = 0;
+      this.incoming.set(message.transferId, {
+        item,
+        meta: message.file,
+        parts: [],
+        chunksReceived: 0,
+        key: auth?.key ?? null,
+        paused: false,
+        resumeTimer: null,
+      });
+      if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
+      this.emit(item, true);
+      this.replyFileOffset(message.transferId, 0);
+      return;
+    }
     item.secure = this.batchSecure.get(message.batchId) ?? auth?.key != null;
     item.zipped = message.file.mimeType === 'application/zip';
     const state: IncomingState = {
@@ -1032,6 +1070,16 @@ export class TransferEngine {
     this.incoming.set(message.transferId, state);
     if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
     this.emit(item, true);
+  }
+
+  /** Tells the sender which byte offset this receiver's prefix ends at. */
+  private replyFileOffset(transferId: string, offset: number): void {
+    if (!this.peer.isChannelOpen()) return;
+    try {
+      this.peer.sendText(serializeControl({ type: 'file-offset', transferId, offset }));
+    } catch {
+      /* best-effort: the sender falls back to its own offset after a timeout */
+    }
   }
 
   private async handleChunk(buffer: ArrayBuffer): Promise<void> {
@@ -1131,6 +1179,10 @@ export class TransferEngine {
   ): void {
     const state = this.incoming.get(transferId);
     if (!state) return;
+    if (state.resumeTimer !== null) {
+      window.clearTimeout(state.resumeTimer);
+      state.resumeTimer = null;
+    }
     state.parts = [];
     state.item.status = status;
     state.item.error = message;
@@ -1174,6 +1226,24 @@ export class TransferEngine {
     }
     if (this.incoming.has(transferId)) {
       this.failIncoming(transferId, 'failed', message);
+    }
+  }
+
+  /**
+   * Receiver side answers a resumed file-start with the byte offset it
+   * actually holds. The sender aligns to it so no gap can open between what
+   * was sent and what was received across a dropped link.
+   */
+  private onFileOffset(transferId: string, offset: number): void {
+    for (const state of this.outgoing.values()) {
+      if (state.transferId !== transferId) continue;
+      if (offset !== state.offset && offset >= 0 && offset <= state.meta.size) {
+        state.offset = offset;
+        state.item.bytesTransferred = offset;
+      }
+      state.offsetWaiter?.(offset);
+      state.offsetWaiter = null;
+      return;
     }
   }
 
@@ -1222,6 +1292,7 @@ export class TransferEngine {
       notifyAck: null,
       key,
       resumeTimer: null,
+      offsetWaiter: null,
     };
     this.outgoing.set(id, state);
     if (!this.meters.has(id)) this.meters.set(id, new RollingMeter());
@@ -1257,11 +1328,52 @@ export class TransferEngine {
           offset: state.offset,
         }),
       );
+      if (state.offset > 0) {
+        // Resumed transfer: let the receiver tell us how much it actually
+        // holds so the stream continues without a gap (or rewinds to zero
+        // when the receiver lost its state entirely).
+        const aligned = await this.waitForOffsetAlignment(state);
+        if (state.cancelled) return;
+        if (state.paused) {
+          await this.waitForResume(state);
+          if (state.cancelled) return;
+        }
+        if (aligned !== null && aligned !== state.offset && aligned >= 0 && aligned <= meta.size) {
+          // Receiver holds a different contiguous prefix than the sender
+          // assumed: jump to it (it may be behind after lost frames, or
+          // ahead when a parked read raced the disconnect).
+          state.offset = aligned;
+          state.item.bytesTransferred = aligned;
+          this.emit(state.item, true);
+        }
+      }
       while (state.offset < meta.size) {
         if (state.cancelled) return;
         if (state.paused) {
           await this.waitForResume(state);
           if (state.cancelled) return;
+          if (state.offset > 0) {
+            // Resuming mid-file: re-announce and re-align with the receiver.
+            // After a link drop the receiver may hold fewer bytes than the
+            // sender sent (frames lost in flight), so rewinding to the
+            // receiver's offset is what keeps the file intact.
+            this.peer.sendText(
+              serializeControl({
+                type: 'file-start',
+                batchId: state.batchId,
+                transferId: state.transferId,
+                file: meta,
+                offset: state.offset,
+              }),
+            );
+            const aligned = await this.waitForOffsetAlignment(state);
+            if (state.cancelled) return;
+            if (aligned !== null && aligned !== state.offset && aligned >= 0 && aligned <= meta.size) {
+              state.offset = aligned;
+              state.item.bytesTransferred = aligned;
+              this.emit(state.item, true);
+            }
+          }
           continue;
         }
         if (this.disposed) throw new Error('Session disposed.');
@@ -1305,6 +1417,20 @@ export class TransferEngine {
     } finally {
       state.loopActive = false;
     }
+  }
+
+  /** Waits (bounded) for the receiver's alignment reply on a resumed transfer. */
+  private waitForOffsetAlignment(state: OutgoingState): Promise<number | null> {
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        state.offsetWaiter = null;
+        resolve(null);
+      }, RESUME_ALIGN_TIMEOUT_MS);
+      state.offsetWaiter = (offset) => {
+        window.clearTimeout(timer);
+        resolve(offset);
+      };
+    });
   }
 
   private waitForResume(state: OutgoingState): Promise<void> {
@@ -1436,6 +1562,7 @@ export class TransferEngine {
     const waitlistIndex = this.streamWaitlist.findIndex((entry) => entry.transferId === transferId);
     if (waitlistIndex >= 0) {
       const [entry] = this.streamWaitlist.splice(waitlistIndex, 1);
+      this.streamContext.delete(transferId);
       if (entry!.resumeTimer !== null) window.clearTimeout(entry!.resumeTimer);
       entry!.item.status = 'cancelled';
       entry!.item.error = 'Cancelled.';
@@ -1593,8 +1720,19 @@ export class TransferEngine {
       }
     }
     this.activeStreams = 0;
-    for (const [id] of this.incoming) this.failIncoming(id, 'failed', reason);
-    this.incoming.clear();
+    // Incoming transfers park with their received prefix intact; the sender
+    // re-announces them on reconnect and both sides align via file-offset.
+    // If the link never returns they fail after the resume timeout.
+    for (const [id, incoming] of this.incoming) {
+      if (incoming.item.status !== 'active') continue;
+      incoming.item.error = reason;
+      this.emit(incoming.item, true);
+      if (incoming.resumeTimer === null) {
+        incoming.resumeTimer = window.setTimeout(() => {
+          this.failIncoming(id, 'failed', 'Transfer was interrupted for too long.');
+        }, RESUME_TIMEOUT_MS);
+      }
+    }
   }
 
   /** Re-runs parked transfers after a reconnect; returns true when work resumed. */
@@ -1631,6 +1769,28 @@ export class TransferEngine {
   /** Removes and returns queued batches (used when a connection drops). */
   drainQueue(): { entries: OutgoingEntry[]; options: SendOptions }[] {
     return this.queue.splice(0, this.queue.length);
+  }
+
+  /**
+   * Removes and returns auto-parked (link-drop) transfers so the session can
+   * re-offer them after a full signaling reconnect. User-paused transfers
+   * are left alone and the corresponding rows are marked re-offered.
+   */
+  drainParkedTransfers(): { entries: OutgoingEntry[]; options: SendOptions }[] {
+    const drained: { entries: OutgoingEntry[]; options: SendOptions }[] = [];
+    for (const state of [...this.outgoing.values()]) {
+      if (state.item.status !== 'queued' || state.item.paused) continue;
+      const context = this.streamContext.get(state.transferId);
+      if (!context) continue;
+      this.outgoing.delete(state.transferId);
+      this.streamContext.delete(state.transferId);
+      this.emitTimes.delete(state.transferId);
+      state.item.status = 'cancelled';
+      state.item.error = 'Re-offered after the session reconnected.';
+      this.emit(state.item, true);
+      drained.push({ entries: [context.entry], options: context.options });
+    }
+    return drained;
   }
 
   /** True while any transfer is actively streaming on this connection. */
@@ -1673,6 +1833,7 @@ export class TransferEngine {
     this.earlyResults.clear();
     this.batchTombstones.clear();
     this.retryable.clear();
+    this.streamContext.clear();
     this.queue.length = 0;
     this.chunkSource.dispose();
   }

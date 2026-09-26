@@ -84,6 +84,7 @@ export type ControlMessage =
   | { type: 'auth-cancel'; batchId: string }
   | { type: 'file-start'; batchId: string; transferId: string; file: FileMeta; offset: number }
   | { type: 'file-end'; transferId: string }
+  | { type: 'file-offset'; transferId: string; offset: number }
   | { type: 'transfer-ack'; transferId: string }
   | { type: 'transfer-cancel'; transferId: string; reason?: string }
   | { type: 'transfer-error'; transferId: string; message: string }
@@ -175,6 +176,13 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ type: z.literal('file-end'), transferId: transferIdSchema }).strict(),
+  z
+    .object({
+      type: z.literal('file-offset'),
+      transferId: transferIdSchema,
+      offset: z.number().int().min(0),
+    })
+    .strict(),
   z.object({ type: z.literal('transfer-ack'), transferId: transferIdSchema }).strict(),
   z
     .object({
