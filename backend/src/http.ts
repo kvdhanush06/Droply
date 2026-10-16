@@ -1,12 +1,17 @@
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { createHmac, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import type { AppConfig } from './config.js';
 import type { Logger } from './logger.js';
 import { clientIp } from './clientIp.js';
 import { KeyedRateLimiter } from './rateLimit.js';
+
+const gzip = promisify(zlib.gzip);
+const brotli = promisify(zlib.brotliCompress);
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -27,8 +32,41 @@ const MIME_TYPES: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 };
 
+/**
+ * Types worth compressing. PNG and the icon formats are already deflated;
+ * running them through gzip costs CPU and saves nothing.
+ */
+const COMPRESSIBLE = /^(text\/|application\/(json|xml|javascript|manifest\+json)|image\/svg)/;
+
+/** Below this size the dictionary costs more than the compression saves. */
+const MIN_COMPRESS_BYTES = 1024;
+
+/**
+ * Above this size the file is left alone. The bundle is a few hundred KB and
+ * the icons are a handful, so everything worth compressing lands well under
+ * the cap; anything larger would be a media file that gzip would not shrink.
+ */
+const COMPRESSION_BUFFER_LIMIT = 4 * 1024 * 1024;
+
 /** Cache-busted Vite assets live under /assets and may be cached forever. */
 const IMMUTABLE_PREFIX = '/assets/';
+
+type Encoding = 'br' | 'gzip' | 'identity';
+
+function negotiatedEncoding(header: string | undefined, type: string, size: number): Encoding {
+  if (!header || !COMPRESSIBLE.test(type) || size < MIN_COMPRESS_BYTES) return 'identity';
+  const accepted = header.toLowerCase();
+  if (accepted.includes('br')) return 'br';
+  if (accepted.includes('gzip')) return 'gzip';
+  return 'identity';
+}
+
+async function compress(body: Buffer, encoding: Exclude<Encoding, 'identity'>): Promise<Buffer> {
+  if (encoding === 'br') {
+    return brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });
+  }
+  return gzip(body, { level: 6 });
+}
 
 function setSecurityHeaders(res: http.ServerResponse, hstsEnabled: boolean): void {
   if (hstsEnabled) {
@@ -60,13 +98,37 @@ function setSecurityHeaders(res: http.ServerResponse, hstsEnabled: boolean): voi
   );
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  body: unknown,
+  acceptEncoding?: string,
+  headOnly = false,
+): void {
+  const payload = Buffer.from(JSON.stringify(body), 'utf8');
+  const encoding = headOnly ? 'identity' : negotiatedEncoding(acceptEncoding, 'application/json', payload.byteLength);
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    Vary: 'Accept-Encoding',
+  };
+  if (encoding === 'identity') {
+    res.writeHead(status, { ...headers, 'Content-Length': payload.byteLength });
+    res.end(headOnly ? undefined : payload);
+    return;
+  }
+  // sendJson is synchronous by signature, so the encoding runs inline. These
+  // bodies are a few hundred bytes, which is below every threshold that would
+  // make this worth making async.
+  const compressed = zlib.brotliCompressSync(payload, {
+    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 },
   });
-  res.end(payload);
+  res.writeHead(status, {
+    ...headers,
+    'Content-Length': compressed.byteLength,
+    'Content-Encoding': encoding,
+  });
+  res.end(headOnly ? undefined : compressed);
 }
 
 export function createHttpServer(
@@ -115,6 +177,8 @@ export function createHttpServer(
       sendJson(res, 405, { error: 'Method not allowed' });
       return;
     }
+    const headOnly = method === 'HEAD';
+    const acceptEncoding = req.headers['accept-encoding'];
 
     let pathname: string;
     try {
@@ -125,18 +189,26 @@ export function createHttpServer(
     }
 
     if (pathname === '/health') {
-      const stats = getStats();
-      sendJson(res, 200, { status: 'ok', rooms: stats.rooms, connections: stats.connections });
+      // Deliberately minimal: an uptime probe only needs to know the process
+      // is answering. Room and connection counts are traffic shape, and an
+      // operator debugging a slow day can read those off the logs instead.
+      sendJson(res, 200, { status: 'ok' }, acceptEncoding, headOnly);
       return;
     }
 
     if (pathname === '/api/config') {
-      sendJson(res, 200, {
-        iceServers: config.iceServers,
-        maxRoomPeers: config.maxRoomPeers,
-        roomTtlSeconds: Math.round(config.roomTtlMs / 1000),
-        turnEphemeral: config.turnUrls.length > 0 && config.turnSecret !== null,
-      });
+      sendJson(
+        res,
+        200,
+        {
+          iceServers: config.iceServers,
+          maxRoomPeers: config.maxRoomPeers,
+          roomTtlSeconds: Math.round(config.roomTtlMs / 1000),
+          turnEphemeral: config.turnUrls.length > 0 && config.turnSecret !== null,
+        },
+        acceptEncoding,
+        headOnly,
+      );
       return;
     }
 
@@ -153,19 +225,24 @@ export function createHttpServer(
         sendJson(res, 429, { error: 'Too many credential requests. Slow down.' });
         return;
       }
-      sendJson(res, 200, buildEphemeralTurnResponse());
+      sendJson(res, 200, buildEphemeralTurnResponse(), acceptEncoding, headOnly);
       return;
     }
 
     if (pathname.startsWith('/api/')) {
-      sendJson(res, 404, { error: 'Not found' });
+      sendJson(res, 404, { error: 'Not found' }, acceptEncoding, headOnly);
       return;
     }
 
-    await serveStatic(pathname, method === 'HEAD', res);
+    await serveStatic(pathname, headOnly, res, acceptEncoding);
   }
 
-  async function serveStatic(pathname: string, headOnly: boolean, res: http.ServerResponse): Promise<void> {
+  async function serveStatic(
+    pathname: string,
+    headOnly: boolean,
+    res: http.ServerResponse,
+    acceptEncoding: string | undefined,
+  ): Promise<void> {
     let decoded: string;
     try {
       decoded = decodeURIComponent(pathname);
@@ -205,7 +282,7 @@ export function createHttpServer(
         const indexPath = path.join(root, 'index.html');
         try {
           const indexStat = await fs.promises.stat(indexPath);
-          await streamFile(indexPath, indexStat, headOnly, res, 'no-cache');
+          await streamFile(indexPath, indexStat, headOnly, res, 'no-cache', acceptEncoding);
           return;
         } catch {
           sendJson(res, 404, { error: 'Not found' });
@@ -221,28 +298,51 @@ export function createHttpServer(
       : path.basename(filePath) === 'index.html'
         ? 'no-cache'
         : 'public, max-age=3600';
-    await streamFile(filePath, stat, headOnly, res, cacheControl);
+    await streamFile(filePath, stat, headOnly, res, cacheControl, acceptEncoding);
   }
 
-  async function streamFile(
-    filePath: string,
-    stat: fs.Stats,
-    headOnly: boolean,
-    res: http.ServerResponse,
-    cacheControl: string,
-  ): Promise<void> {
-    const type = MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+async function streamFile(
+  filePath: string,
+  stat: fs.Stats,
+  headOnly: boolean,
+  res: http.ServerResponse,
+  cacheControl: string,
+  acceptEncoding: string | undefined,
+): Promise<void> {
+  const type = MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+  const encoding = headOnly ? 'identity' : negotiatedEncoding(acceptEncoding, type, stat.size);
+
+  // Compressed responses need a Content-Length up front, so small-to-medium
+  // files are buffered and measured. Anything large streams untouched: the
+  // asset is already cacheable forever, so the bytes cost a CDN and a CPU
+  // pass per cold miss, and a streaming encoder here would add complexity for
+  // no measurable win.
+  if (encoding !== 'identity' && stat.size <= COMPRESSION_BUFFER_LIMIT) {
+    const original = await fs.promises.readFile(filePath);
+    const body = await compress(original, encoding);
     res.writeHead(200, {
       'Content-Type': type,
-      'Content-Length': stat.size,
+      'Content-Length': body.byteLength,
       'Cache-Control': cacheControl,
+      'Content-Encoding': encoding,
+      Vary: 'Accept-Encoding',
     });
-    if (headOnly) {
-      res.end();
-      return;
-    }
-    await pipeline(fs.createReadStream(filePath), res);
+    res.end(headOnly ? undefined : body);
+    return;
   }
+
+  res.writeHead(200, {
+    'Content-Type': type,
+    'Content-Length': stat.size,
+    'Cache-Control': cacheControl,
+    Vary: 'Accept-Encoding',
+  });
+  if (headOnly) {
+    res.end();
+    return;
+  }
+  await pipeline(fs.createReadStream(filePath), res);
+}
 
   return server;
 }

@@ -19,11 +19,22 @@ export interface RoomManagerOptions {
   maxRooms: number;
   sweepIntervalMs: number;
   logger: Logger;
+  stats?: RoomStats;
   now?: () => number;
   sweep?: boolean;
 }
 
 export type JoinResult = 'ok' | 'not-found' | 'full' | 'limit' | 'name-exists';
+
+/**
+ * Counts only. Deliberately not ids or names - these go into logs, and logs
+ * should not double as a record of who used the service.
+ */
+export interface RoomStats {
+  roomsCreated: number;
+  roomsExpired: number;
+  roomsClosed: number;
+}
 
 /**
  * In-memory registry of ephemeral rooms. Rooms expire after `ttlMs` of
@@ -36,6 +47,7 @@ export class RoomManager {
   private readonly maxRoomPeers: number;
   private readonly maxRooms: number;
   private readonly logger: Logger;
+  private readonly stats: RoomStats | null;
   private readonly now: () => number;
   private sweepTimer: NodeJS.Timeout | null = null;
   private onRoomExpired: ((roomId: string, peerIds: string[]) => void) | null = null;
@@ -45,6 +57,7 @@ export class RoomManager {
     this.maxRoomPeers = options.maxRoomPeers;
     this.maxRooms = options.maxRooms;
     this.logger = options.logger;
+    this.stats = options.stats ?? null;
     this.now = options.now ?? (() => Date.now());
     if (options.sweep !== false) {
       this.sweepTimer = setInterval(() => this.sweepExpired(), options.sweepIntervalMs);
@@ -86,6 +99,7 @@ export class RoomManager {
       peers: new Map([[peerId, deviceName]]),
     };
     this.rooms.set(id, room);
+    if (this.stats) this.stats.roomsCreated += 1;
     this.logger.info('room_created', { room: id });
     return room;
   }
@@ -128,6 +142,7 @@ export class RoomManager {
     room.peers.delete(peerId);
     if (room.peers.size === 0) {
       this.rooms.delete(roomId);
+      if (this.stats) this.stats.roomsClosed += 1;
       this.logger.info('room_closed', { room: roomId, reason: 'empty' });
       return { remaining: [], remainingNames: new Map() };
     }
@@ -161,6 +176,7 @@ export class RoomManager {
       if (room.expiresAt <= now) {
         this.rooms.delete(id);
         expired.push(id);
+        if (this.stats) this.stats.roomsExpired += 1;
         this.logger.info('room_expired', { room: id });
         this.onRoomExpired?.(id, [...room.peers.keys()]);
       }

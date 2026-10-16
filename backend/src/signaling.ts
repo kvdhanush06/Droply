@@ -32,6 +32,8 @@ export interface SignalingOptions {
   config: AppConfig;
   rooms: RoomManager;
   logger: Logger;
+  /** Optional counters for the periodic debug snapshot. */
+  stats?: { connections: number; disconnects: number };
 }
 
 /**
@@ -88,6 +90,7 @@ export class SignalingServer {
   private readonly config: AppConfig;
   private readonly rooms: RoomManager;
   private readonly logger: Logger;
+  private readonly stats: SignalingOptions['stats'];
   private readonly connectionLimiter: KeyedRateLimiter;
   private readonly roomCreateLimiter: KeyedRateLimiter;
   private readonly roomJoinLimiter: KeyedRateLimiter;
@@ -98,6 +101,7 @@ export class SignalingServer {
     this.config = options.config;
     this.rooms = options.rooms;
     this.logger = options.logger;
+    this.stats = options.stats;
     this.connectionLimiter = new KeyedRateLimiter(this.config.rateLimits.connectionsPerMinute);
     this.roomCreateLimiter = new KeyedRateLimiter(this.config.rateLimits.roomCreatesPerMinute);
     this.roomJoinLimiter = new KeyedRateLimiter(this.config.rateLimits.roomJoinsPerMinute);
@@ -175,6 +179,7 @@ export class SignalingServer {
       isAlive: true,
     };
     this.clients.add(state);
+    if (this.stats) this.stats.connections += 1;
     this.logger.debug('ws_connected', { ip, connections: this.clients.size });
 
     ws.on('pong', () => {
@@ -370,6 +375,7 @@ export class SignalingServer {
   private onDisconnect(state: ClientState): void {
     this.leaveCurrentRoom(state);
     this.clients.delete(state);
+    if (this.stats) this.stats.disconnects += 1;
     this.logger.debug('ws_disconnected', { connections: this.clients.size });
   }
 

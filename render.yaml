@@ -7,6 +7,7 @@ services:
     branch: main
     autoDeploy: true
 
+    # Vite is a devDependency, so the build needs dev dependencies installed.
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
 
@@ -19,27 +20,59 @@ services:
       - key: NODE_VERSION
         value: "24"
 
+      # Render terminates TLS in front of the service, so X-Forwarded-For is
+      # trustworthy here and rate limiting needs the real client IP.
       - key: TRUST_PROXY
         value: "true"
 
+      # TLS is already terminated by the proxy; the browser only ever reaches
+      # it over HTTPS, so the HSTS header is safe to send.
+      - key: ENABLE_HSTS
+        value: "true"
+
+      # Required once the real hostname is known - the browser refuses a
+      # WebSocket upgrade from an origin the server does not recognise.
       - key: ALLOWED_ORIGINS
         sync: false
 
       - key: ROOM_TTL_SECONDS
         value: "1800"
 
+      - key: TTL_BROADCAST_INTERVAL_MS
+        value: "60000"
+
       - key: MAX_ROOM_PEERS
         value: "4"
 
+      # The free tier sleeps and restarts; keep the in-memory caps small
+      # enough that a cold start has plenty of headroom.
       - key: MAX_CONNECTIONS
         value: "100"
 
       - key: MAX_ROOMS
         value: "500"
 
+      - key: MAX_WS_MESSAGE_BYTES
+        value: "65536"
+
+      - key: RATE_LIMIT_CONNECTIONS_PER_MINUTE
+        value: "120"
+
+      - key: RATE_LIMIT_ROOM_CREATES_PER_MINUTE
+        value: "30"
+
+      - key: RATE_LIMIT_ROOM_JOINS_PER_MINUTE
+        value: "60"
+
+      - key: RATE_LIMIT_MESSAGES_PER_SECOND
+        value: "30"
+
       - key: STUN_SERVERS
         value: stun:stun.l.google.com:19302
 
+      # Optional. Without these, connections that cannot be made directly
+      # fail with a clear message rather than silently routing through
+      # somebody else's relay.
       - key: TURN_URLS
         sync: false
 
@@ -48,3 +81,14 @@ services:
 
       - key: TURN_CREDENTIAL
         sync: false
+
+      # coturn shared secret for short-lived credentials. Setting this makes
+      # /api/turn-credentials issue them instead of broadcasting a static one.
+      - key: TURN_SECRET
+        sync: false
+
+      - key: TURN_CREDENTIAL_TTL_SECONDS
+        value: "600"
+
+      - key: LOG_LEVEL
+        value: info

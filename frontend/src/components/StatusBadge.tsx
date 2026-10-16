@@ -15,7 +15,7 @@ const STATUS_META: Record<RoomStatus, { label: string; className: string; live: 
 export function StatusBadge({ status }: { status: RoomStatus }) {
   const meta = STATUS_META[status];
   return (
-    <span className={meta.className} role="status" aria-live="polite">
+    <span className={meta.className} role="status" aria-live="polite""room-status" data-status={status}>
       {meta.live && <span className="dot" aria-hidden />}
       {meta.label}
     </span>
