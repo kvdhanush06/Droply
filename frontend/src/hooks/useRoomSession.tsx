@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { RoomSession, type RoomSnapshot } from '../services/room/roomSession';
-import { loadServerConfig, signalingUrl } from '../config/env';
+import { FALLBACK_STUN_URL, loadServerConfig, signalingUrl } from '../config/env';
 
 interface RoomContextValue {
   session: RoomSession;
@@ -19,18 +19,16 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   if (sessionRef.current === null) {
     // ICE servers arrive asynchronously; start with STUN fallback immediately
     // and swap in the server-provided list before any room is created.
-    sessionRef.current = new RoomSession(signalingUrl(), [{ urls: ['stun:stun.l.google.com:19302'] }]);
+    sessionRef.current = new RoomSession(signalingUrl(), [{ urls: [FALLBACK_STUN_URL] }]);
   }
 
   useEffect(() => {
-    const session = sessionRef.current!;
+    // The session deliberately outlives route changes - leaving a room page
+    // and coming back must not drop the connection - so nothing is disposed
+    // here. The browser tears the socket down on unload.
     void loadServerConfig().then((config) => {
-      session.updateIceServers(config.iceServers);
+      sessionRef.current?.updateIceServers(config.iceServers);
     });
-    return () => {
-      // Intentionally keep the session alive across route changes; only
-      // dispose when the whole app unmounts (page unload).
-    };
   }, []);
 
   const snapshot = useSyncExternalStore(

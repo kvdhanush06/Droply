@@ -66,12 +66,17 @@ export class PeerConnection {
   async getDiagnostics(): Promise<ConnectionDiagnostics> {
     const pc = this.pc;
     if (!pc || this.closed) {
-      return { connectionState: this.closed ? 'closed' : 'new', iceConnectionState: 'unknown', dtlsState: null, candidatePair: null };
+      return {
+        connectionState: this.closed ? 'closed' : 'new',
+        iceConnectionState: 'unknown',
+        dtlsState: null,
+        candidatePair: null,
+      };
     }
     const base: ConnectionDiagnostics = {
       connectionState: pc.connectionState,
       iceConnectionState: pc.iceConnectionState,
-      dtlsState: null,
+      dtlsState: pc.sctp?.state ?? null,
       candidatePair: null,
     };
     let stats: RTCStatsReport;
@@ -81,9 +86,14 @@ export class PeerConnection {
       return base;
     }
     let selectedPair: Record<string, unknown> | null = null;
+    let dtlsState: string | null = null;
     const candidates = new Map<string, Record<string, unknown>>();
     stats.forEach((report) => {
       const r = report as unknown as Record<string, unknown>;
+      if (r.type === 'transport') {
+        dtlsState = (r.dtlsState as string | undefined) ?? dtlsState;
+        return;
+      }
       if (r.type === 'local-candidate' || r.type === 'remote-candidate') {
         candidates.set(String(r.id), r);
         return;
@@ -93,6 +103,7 @@ export class PeerConnection {
       const isSelected = r.selected === true || r.nominated === true;
       if (isSucceeded && isSelected) selectedPair = r;
     });
+    if (dtlsState !== null) base.dtlsState = dtlsState;
     if (!selectedPair) {
       stats.forEach((report) => {
         const r = report as unknown as Record<string, unknown>;

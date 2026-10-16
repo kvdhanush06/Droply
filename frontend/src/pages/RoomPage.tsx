@@ -234,8 +234,7 @@ export function RoomPage() {
   // Entering this page also clears a stale name-conflict from another room.
   useEffect(() => {
     if (snapshot.nameConflictError !== null) session.clearNameConflict();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId]);
+  }, [roomId, session, snapshot.nameConflictError]);
 
   // Notify on completed / failed transfers (once per transfer).
   useEffect(() => {
@@ -423,7 +422,8 @@ export function RoomPage() {
   const ready = snapshot.status === 'ready';
   const showPairing = snapshot.status === 'waiting' || snapshot.status === 'connecting-peers' || ready;
 
-  const onFiles = (files: File[]) => {
+  const onFiles = (files: File[], handles?: FileSystemFileHandle[]) => {
+    if (handles) session.attachHandles(files, handles);
     if (passwordEnabled) {
       // Ask for the password in the custom dialog before anything is sent.
       setPasswordFiles(files);
@@ -436,7 +436,8 @@ export function RoomPage() {
   // History "Send again": one-click through the stored File System Access
   // handle when available; otherwise the user re-picks the file.
   const handleSendAgain = async (entry: HistoryEntry) => {
-    const result = await session.repeatSend(entry);
+    const targets = sendTarget ? [sendTarget] : undefined;
+    const result = await session.repeatSend(entry, targets);
     if (result === 'started') return;
     if (result === 'denied') {
       notify('error', 'Read access to the file was denied.');
@@ -580,32 +581,35 @@ export function RoomPage() {
         </section>
       )}
 
-      {snapshot.zipProgress && (
+      {Object.entries(snapshot.zipProgress).length > 0 && (
         <section className="card password-panel" aria-live="polite""zip-progress">
           <h2>
             <Archive size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
             Preparing your files…
           </h2>
-          <p className="hint" style={{ marginTop: 0 }}>
-            Compressing {snapshot.zipProgress.done} of {snapshot.zipProgress.total}{' '}
-            {snapshot.zipProgress.total === 1 ? 'file' : 'files'} — the transfer starts automatically
-            when the archive is ready. You can keep using the page meanwhile.
-          </p>
-          <div
-            className="progress"
-            role="progressbar"
-            aria-label="Preparing archive"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round((snapshot.zipProgress.done / Math.max(1, snapshot.zipProgress.total)) * 100)}
-          >
-            <div
-              className="progress-fill"
-              style={{
-                width: `${Math.round((snapshot.zipProgress.done / Math.max(1, snapshot.zipProgress.total)) * 100)}%`,
-              }}
-            />
-          </div>
+          {Object.entries(snapshot.zipProgress).map(([peerId, progress]) => {
+            const peerName = snapshot.peers.find((peer) => peer.peerId === peerId)?.name;
+            const percent = Math.round((progress.done / Math.max(1, progress.total)) * 100);
+            return (
+              <div key={peerId} style={{ marginBottom: 'var(--space-3)' }}>
+                <p className="hint" style={{ marginTop: 0, marginBottom: 6 }}>
+                  Compressing {progress.done} of {progress.total} {progress.total === 1 ? 'file' : 'files'}
+                  {peerName ? ` for ${peerName}` : ''} — the transfer starts automatically when the
+                  archive is ready. You can keep using the page meanwhile.
+                </p>
+                <div
+                  className="progress"
+                  role="progressbar"
+                  aria-label={`Preparing archive${peerName ? ` for ${peerName}` : ''}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percent}
+                >
+                  <div className="progress-fill" style={{ width: `${percent}%` }} />
+                </div>
+              </div>
+            );
+          })}
         </section>
       )}
 

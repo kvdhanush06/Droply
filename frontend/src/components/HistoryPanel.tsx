@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileDown, FileUp, History, Lock, RotateCcw, Trash2, Archive, X } from 'lucide-react';
+import { FileDown, FileUp, History, Lock, RotateCcw, Trash2, Archive, X, EyeOff } from 'lucide-react';
 import {
   clearHistory,
   deleteHistoryEntry,
+  isHistoryEnabled,
   loadHistory,
+  setHistoryEnabled,
   HISTORY_CHANGED_EVENT,
   type HistoryEntry,
 } from '../services/history/transferHistory';
@@ -60,8 +62,12 @@ interface HistoryPanelProps {
 export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
   const [entries, setEntries] = useState<HistoryEntry[]>(() => loadHistory());
   const [filter, setFilter] = useState<DirectionFilter>('all');
+  const [recording, setRecording] = useState(() => isHistoryEnabled());
 
-  const refresh = useCallback(() => setEntries(loadHistory()), []);
+  const refresh = useCallback(() => {
+    setEntries(loadHistory());
+    setRecording(isHistoryEnabled());
+  }, []);
 
   useEffect(() => {
     window.addEventListener(HISTORY_CHANGED_EVENT, refresh);
@@ -73,7 +79,9 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
     [entries, filter],
   );
 
-  if (entries.length === 0) return null;
+  // With recording off there is nothing to show, but the control that turns it
+  // back on still has to be reachable, so the panel stays.
+  if (entries.length === 0 && recording) return null;
 
   return (
     <section className="card history-panel" aria-labelledby="history-heading">
@@ -82,13 +90,33 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
           <History size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
           Transfer history
         </h2>
-        <button type="button" className="btn btn-sm btn-outline" onClick={() => clearHistory()}>
-          <Trash2 size={14} aria-hidden /> Clear history
-        </button>
+        <div className="share-row" style={{ gap: 'var(--space-2)' }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => setHistoryEnabled(!recording)}
+            aria-pressed={recording}"history-recording-toggle"
+          >
+            {recording ? <EyeOff size={14} aria-hidden /> : <History size={14} aria-hidden />}
+            {recording ? 'Stop recording' : 'Record history'}
+          </button>
+          {entries.length > 0 && (
+            <button type="button" className="btn btn-sm btn-outline" onClick={() => clearHistory()}>
+              <Trash2 size={14} aria-hidden /> Clear history
+            </button>
+          )}
+        </div>
       </div>
       <p className="hint" style={{ marginTop: 'var(--space-1)' }}>
-        {entries.length} {entries.length === 1 ? 'transfer' : 'transfers'} · kept only in this browser — the server never
-        sees it. Scroll the list to see everything.
+        {recording ? (
+          <>
+            {entries.length} {entries.length === 1 ? 'transfer' : 'transfers'} · kept only in this
+            browser — the server never sees it. Scroll the list to see everything.
+          </>
+        ) : (
+          <>Recording is off. Nothing is stored on this device, and anything already recorded has been
+            deleted.</>
+        )}
       </p>
       <div className="history-filters" role="group" aria-label="Filter history by direction">
         {(['all', 'sent', 'received'] as const).map((value) => (
@@ -108,6 +136,7 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
           const Icon = entry.direction === 'sent' ? FileUp : FileDown;
           const from = entry.senderName ?? 'Unknown device';
           const to = entry.receiverName ?? 'Unknown device';
+          const absolute = formatTime(entry.finishedAt);
           return (
             <li key={entry.id} className="history-item">
               <div className="transfer-icon" aria-hidden>
@@ -125,7 +154,14 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
                   <span>
                     {from} → {to}
                   </span>
-                  <span title={formatTime(entry.finishedAt)}>{formatRelativeTime(entry.finishedAt)}</span>
+                  <span title={absolute}>
+                    <time dateTime={new Date(entry.finishedAt).toISOString()}>
+                      {formatRelativeTime(entry.finishedAt)}
+                    </time>
+                    {/* The relative label above is fine for a quick scan, but
+                        "5 min ago" stops meaning anything the next day. */}
+                    <span className="visually-hidden">, {absolute}</span>
+                  </span>
                   <span className={statusClass(entry.status)}>{STATUS_LABEL[entry.status]}</span>
                   {entry.secure && (
                     <span className="badge badge-info">

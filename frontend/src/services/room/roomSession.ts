@@ -19,13 +19,9 @@ import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../trans
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
 import { detectDeviceKind } from '../../utils/deviceKind';
 import type { DeviceKind } from '../transfer/protocol';
-import { appendHistory, type HistoryEntry } from '../history/transferHistory';
+import { appendHistory, isHistoryEnabled, type HistoryEntry } from '../history/transferHistory';
 import { getHandle, putHandle } from '../history/handleStore';
-import {
-  clearStoredConversation,
-  loadConversation,
-  saveConversation,
-} from '../text/conversationStore';
+import { MAX_CONVERSATION_ENTRIES, clearStoredConversation, loadConversation, saveConversation } from '../text/conversationStore';
 
 export interface RoomSnapshot {
   status: RoomStatus;
@@ -44,10 +40,19 @@ export interface RoomSnapshot {
   reconnectAttempts: number;
   /** All device names in the room (for uniqueness checking) */
   deviceNamesInRoom: Record<string, string>;
-  /** Error message for name conflict */
+  /** Error message for a name clash with another device in the room. */
   nameConflictError: string | null;
-  /** Live zip-preparation progress for an outgoing batch, when zipping. */
-  zipProgress: { phase: 'zip' | 'done'; done: number; total: number } | null;
+  /**
+   * Live zip-preparation progress, keyed by peer id. Two devices zipping at
+   * once each get their own entry instead of overwriting one shared slot.
+   */
+  zipProgress: Record<string, ZipProgress>;
+}
+
+export interface ZipProgress {
+  phase: 'zip' | 'done';
+  done: number;
+  total: number;
 }
 
 type Listener = (snapshot: RoomSnapshot) => void;
@@ -67,11 +72,11 @@ interface PeerBundle {
 }
 
 const MAX_TRANSFERS_IN_STATE = 200;
-const MAX_CONVERSATION_ENTRIES = 100;
+const MAX_RECENT_HANDLES = 20;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 const MAX_RECONNECT_ATTEMPTS = 6;
 
-function isTerminalStatus(status: TransferItem['status']): boolean {
+function isTerminalStatus(status: TransferItem['status']): status is HistoryEntry['status'] {
   return status === 'completed' || status === 'failed' || status === 'cancelled';
 }
 
@@ -90,7 +95,7 @@ const INITIAL_SNAPSHOT: RoomSnapshot = {
   reconnectAttempts: 0,
   deviceNamesInRoom: {},
   nameConflictError: null,
-  zipProgress: null,
+  zipProgress: {},
 };
 
 /**
@@ -111,7 +116,6 @@ export class RoomSession {
   private readonly listeners = new Set<Listener>();
   private disposed = false;
   private snapshot: RoomSnapshot = INITIAL_SNAPSHOT;
-  private readonly initialMessage: { type: 'create-room' } | { type: 'join-room'; roomId: string } | null = null;
   private pendingInitial: { type: 'create-room' } | { type: 'join-room'; roomId: string } | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: number | null = null;
@@ -129,7 +133,6 @@ export class RoomSession {
   constructor(signalingUrl: string, iceServers: IceServerConfig[]) {
     this.signalingUrl = signalingUrl;
     this.iceServers = iceServers;
-    void this.initialMessage;
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.handleNetworkOnline);
       window.addEventListener('offline', this.handleNetworkOffline);
@@ -306,9 +309,9 @@ export class RoomSession {
           selfPeerId: message.peerId,
           expiresAt: message.expiresAt || null,
           deviceNamesInRoom: message.deviceNames ? { [message.peerId]: message.deviceNames[0] || 'Unknown Device' } : {},
-  nameConflictError: null,
-  zipProgress: null,
-});
+          nameConflictError: null,
+          zipProgress: {},
+        });
         return;
 
       case 'room-joined': {
@@ -331,7 +334,7 @@ export class RoomSession {
           expiresAt: message.expiresAt || null,
           deviceNamesInRoom: message.deviceNames || {},
           nameConflictError: null,
-          zipProgress: null,
+          zipProgress: {},
         });
         for (const peerId of message.peers) {
           // Symmetric tie-break: the lexicographically smaller peer id
@@ -492,9 +495,12 @@ export class RoomSession {
       },
       onAuthFailed: (batchId) => this.onAuthFailed(peerId, batchId),
       onZipProgress: (progress) => {
-        // 'done' clears the indicator; the pending items appear immediately
-        // after with their own consent cards, so nothing else is needed.
-        this.setSnapshot({ zipProgress: progress.phase === 'done' ? null : progress });
+        // 'done' clears that peer's indicator; the pending items appear
+        // immediately after with their own consent cards.
+        const next = { ...this.snapshot.zipProgress };
+        if (progress.phase === 'done') delete next[peerId];
+        else next[peerId] = progress;
+        this.setSnapshot({ zipProgress: next });
       },
     });
 
@@ -582,22 +588,21 @@ export class RoomSession {
   private updateAggregateStatus(): void {
     const s = this.snapshot;
     if (s.status === 'error' || s.status === 'expired' || s.status === 'connecting' || s.status === 'reconnecting') return;
+    if (s.roomId === null) return;
     const bundles = [...this.peers.values()];
-    const anyConnected = bundles.some((p) => p.connection.isChannelOpen());
-    const anyPending = bundles.some(
-      (p) => p.state === 'new' || p.state === 'connecting' || p.state === 'reconnecting',
-    );
-    if (anyConnected) {
+    if (bundles.some((p) => p.connection.isChannelOpen())) {
       if (s.status !== 'ready') this.setSnapshot({ status: 'ready' });
       return;
     }
-    if (anyPending) {
+    if (bundles.some((p) => p.state === 'new' || p.state === 'connecting' || p.state === 'reconnecting')) {
       if (s.status !== 'connecting-peers') this.setSnapshot({ status: 'connecting-peers' });
       return;
     }
-    if (s.roomId !== null && this.peers.size === 0 && s.status !== 'waiting') {
-      this.setSnapshot({ status: 'waiting' });
-    }
+    // Either nobody has joined yet, or everyone who did is unreachable. Both
+    // mean the same thing to the user - there is no device to send to - so the
+    // room falls back to "waiting" and the send surfaces stay disabled. The
+    // device list shows which peers are down.
+    if (s.status !== 'waiting') this.setSnapshot({ status: 'waiting' });
   }
 
   // ---- public actions ----------------------------------------------------
@@ -700,22 +705,26 @@ export class RoomSession {
   }
 
   cancelTransfer(transferId: string): void {
-    for (const bundle of this.peers.values()) {
-      bundle.engine.cancelTransfer(transferId, true);
-    }
+    this.engineFor(transferId)?.cancelTransfer(transferId, true);
     this.updateTransfer(transferId, (item) => ({ ...item, status: 'cancelled' }));
   }
 
   pauseTransfer(transferId: string): void {
-    for (const bundle of this.peers.values()) {
-      bundle.engine.pauseTransfer(transferId);
-    }
+    this.engineFor(transferId)?.pauseTransfer(transferId);
   }
 
   resumeTransfer(transferId: string): void {
-    for (const bundle of this.peers.values()) {
-      bundle.engine.resumeTransfer(transferId);
-    }
+    this.engineFor(transferId)?.resumeTransfer(transferId);
+  }
+
+  /**
+   * The engine that owns a transfer. Commands used to be broadcast to every
+   * peer, which meant a cancel on one device could also settle an unrelated
+   * transfer that happened to share the same id.
+   */
+  private engineFor(transferId: string): TransferEngine | null {
+    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    return item ? this.peers.get(item.peerId)?.engine ?? null : null;
   }
 
   /** Sets how many files stream in parallel per peer (1–3). */
@@ -844,37 +853,44 @@ export class RoomSession {
   }
 
   /**
-   * Remembers File System Access handles for the files being sent, keyed by
-   * file name, so completed history rows can offer one-click "Send again".
+   * Remembers File System Access handles for the files being sent so a
+   * completed history row can offer one-click "Send again". Keyed by transfer
+   * id, not file name: two files called report.pdf would otherwise overwrite
+   * each other and the repeat would send the wrong one.
    */
-  attachHandles(files: File[], handles: FileSystemFileHandle[]): void {
+  attachHandles(files: File[], handles: FileSystemFileHandle[], transferIds?: string[]): void {
     for (const [index, file] of files.entries()) {
       const handle = handles[index];
-      if (handle) {
-        if (this.recentHandles.size >= 20) {
-          const oldest = this.recentHandles.keys().next().value;
-          if (oldest !== undefined) this.recentHandles.delete(oldest);
-        }
-        this.recentHandles.set(file.name, handle);
+      if (!handle) continue;
+      const key = transferIds?.[index] ?? file.name;
+      if (this.recentHandles.size >= MAX_RECENT_HANDLES) {
+        const oldest = this.recentHandles.keys().next().value;
+        if (oldest !== undefined) this.recentHandles.delete(oldest);
       }
+      this.recentHandles.set(key, handle);
     }
   }
 
   /**
-   * One-click repeat of a sent history row: reopens the exact file through
-   * its stored File System Access handle (the browser asks the user to
-   * confirm read access). Returns null when there is no usable handle - the
-   * caller falls back to the regular file picker.
+   * One-click repeat of a sent history row: reopens the exact file through its
+   * stored File System Access handle (the browser asks the user to confirm
+   * read access). Returns null when there is no usable handle - the caller
+   * falls back to the regular file picker. `targetPeerIds` honours the same
+   * "send to" selection the room is currently on, so a repeat never
+   * broadcasts to devices the user had deliberately excluded.
    */
-  async repeatSend(entry: HistoryEntry): Promise<'started' | 'no-handle' | 'denied' | 'no-peer'> {
-    if (this.connectedPeers().length === 0) return 'no-peer';
+  async repeatSend(entry: HistoryEntry, targetPeerIds?: string[]): Promise<'started' | 'no-handle' | 'denied' | 'no-peer'> {
+    if (this.pickTargets(targetPeerIds).length === 0) return 'no-peer';
     const handle = await getHandle(entry.id);
     if (!handle) return 'no-handle';
     try {
-      const permission = (await (handle as FileSystemFileHandle & { requestPermission?: (d: { mode: string }) => Promise<string> }).requestPermission?.({ mode: 'read' })) ?? 'granted';
+      const request = (handle as FileSystemFileHandle & {
+        requestPermission?: (descriptor: { mode: string }) => Promise<PermissionState>;
+      }).requestPermission;
+      const permission = (await request?.call(handle, { mode: 'read' })) ?? 'granted';
       if (permission !== 'granted') return 'denied';
       const file = await handle.getFile();
-      await this.sendFiles([file]);
+      await this.sendFiles([file], undefined, targetPeerIds);
       return 'started';
     } catch {
       return 'no-handle';
@@ -920,7 +936,6 @@ export class RoomSession {
       })),
     };
     this.setSnapshot({ offers: [...this.snapshot.offers, entry] });
-    this.notifyOnOffer(entry.senderName);
   }
 
   private onPasswordRequired(peerId: string, batchId: string): void {
@@ -960,17 +975,6 @@ export class RoomSession {
         },
       ],
     });
-  }
-
-  private notifyOnOffer(senderName: string | null): void {
-    if (typeof Notification === 'undefined') return;
-    try {
-      if (Notification.permission === 'granted') {
-        new Notification('Droply', { body: `${senderName ?? 'A device'} wants to send you files.` });
-      }
-    } catch {
-      /* notifications unavailable */
-    }
   }
 
   // ---- wake lock -------------------------------------------------------------
@@ -1042,8 +1046,9 @@ export class RoomSession {
     }
   }
 
+  /** Records a finished transfer. Only ever called with a terminal status. */
   private recordHistory(item: TransferItem): void {
-    if (item.status !== 'completed' && item.status !== 'failed' && item.status !== 'cancelled') return;
+    if (!isTerminalStatus(item.status) || !isHistoryEnabled()) return;
     const selfName = this.snapshot.deviceName;
     const id = `${item.transferId}:${item.direction}`;
     appendHistory({
@@ -1059,11 +1064,11 @@ export class RoomSession {
       zipped: item.zipped,
       finishedAt: Date.now(),
     });
-    const handle = this.recentHandles.get(item.name);
+    const handle = this.recentHandles.get(item.transferId);
     if (item.direction === 'outgoing' && item.status === 'completed' && handle) {
       void putHandle(id, handle);
-      this.recentHandles.delete(item.name);
     }
+    this.recentHandles.delete(item.transferId);
   }
 
   private updateTransfer(transferId: string, mutate: (item: TransferItem) => TransferItem): void {
@@ -1122,6 +1127,6 @@ export class RoomSession {
       if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
     }
     // The device identity survives room changes; everything else resets.
-    this.snapshot = { ...INITIAL_SNAPSHOT, deviceName: this.snapshot.deviceName };
+    this.setSnapshot({ ...INITIAL_SNAPSHOT, deviceName: this.snapshot.deviceName });
   }
 }

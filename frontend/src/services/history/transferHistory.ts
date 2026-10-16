@@ -97,3 +97,32 @@ export function clearHistory(): void {
   }
   window.dispatchEvent(new Event(HISTORY_CHANGED_EVENT));
 }
+
+/* ------------------------------------------------------------------ */
+/* Opt-out                                                             */
+/* ------------------------------------------------------------------ */
+
+const SETTINGS_KEY = 'droply-history-enabled';
+
+/**
+ * Recording is on by default but it is a record of what you moved and where
+ * it went, so it has to be possible to switch off rather than just delete
+ * afterwards. Turning it off also erases what is already stored.
+ */
+export function isHistoryEnabled(): boolean {
+  try {
+    return localStorage.getItem(SETTINGS_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setHistoryEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, String(enabled));
+  } catch {
+    /* storage unavailable — recording stays as it was for this session */
+  }
+  if (!enabled) clearHistory();
+  window.dispatchEvent(new Event(HISTORY_CHANGED_EVENT));
+}
