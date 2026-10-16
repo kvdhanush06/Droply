@@ -28,6 +28,18 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
-    sourcemap: true,
+    // Production sourcemaps are not published: they bloat the bundle and
+    // leak source text. Flip on temporarily when debugging a live deploy.
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes('node_modules') && /[\\/]react(-dom|-router|-router-dom)?[\\/]/.test(id)) {
+            return 'vendor';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

@@ -13,6 +13,7 @@ import type {
 import { SignalingClient } from '../signaling/signalingClient';
 import { PeerConnection } from '../webrtc/peerConnection';
 import { TransferEngine, type IncomingOffer, type OutgoingEntry, type SendOptions } from '../transfer/fileTransfer';
+import type { DiskWriter } from '../transfer/diskStreaming';
 import { serializeControl, PROTOCOL_VERSION } from '../transfer/protocol';
 import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../transfer/constants';
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
@@ -641,10 +642,11 @@ export class RoomSession {
     return true;
   }
 
-  /** Receiver UI: accept all items of an offer. */
-  acceptOffer(batchId: string): void {
+  /** Receiver UI: accept all items of an offer, optionally streaming the
+   *  batch's first file straight to a disk writer picked during the click. */
+  acceptOffer(batchId: string, writer?: DiskWriter | null): void {
     for (const bundle of this.peers.values()) {
-      if (bundle.engine.respondToOffer(batchId, { decision: 'accepted' })) return;
+      if (bundle.engine.respondToOffer(batchId, { decision: 'accepted' }, undefined, writer)) return;
     }
     this.setSnapshot({ offers: this.snapshot.offers.filter((offer) => offer.batchId !== batchId) });
   }

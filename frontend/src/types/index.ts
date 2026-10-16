@@ -125,6 +125,8 @@ export interface TransferItem {
   secure: boolean;
   /** True when the item is a zipped bundle produced by the zip option. */
   zipped: boolean;
+  /** True when the file streamed straight to disk (no in-browser Save link). */
+  savedToDisk?: boolean;
   /** Populated for completed incoming transfers. */
   downloadUrl: string | null;
 }

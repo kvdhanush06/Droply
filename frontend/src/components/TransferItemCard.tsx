@@ -156,7 +156,10 @@ export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onR
           <div className="transfer-stats">Sent · {formatBytes(item.size)}</div>
         )}
         {item.status === 'completed' && item.direction === 'incoming' && (
-          <div className="transfer-stats">Received · {formatBytes(item.bytesTransferred)}</div>
+          <div className="transfer-stats">
+            {item.savedToDisk ? 'Saved to disk · ' : 'Received · '}
+            {formatBytes(item.bytesTransferred)}
+          </div>
         )}
       </div>
       <div className="transfer-actions">

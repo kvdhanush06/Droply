@@ -21,6 +21,7 @@ import type { HistoryEntry } from '../services/history/transferHistory';
 import type { DeviceKind } from '../services/transfer/protocol';
 import { shortPeerId } from '../utils/format';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
+import { canStreamToDisk } from '../services/transfer/diskStreaming';
 import { isZipSupported } from '../services/transfer/zip';
 
 /** Device-name form for conflicts; prefilled with the clashing name. */
@@ -288,6 +289,56 @@ export function RoomPage() {
     }
   }, [snapshot.passwordPrompts, verifyingBatches]);
 
+  // NOTE: every hook must live above the early returns below (invalid room
+  // code, name gate, join interstitial) so the hook order never changes
+  // between renders (React error #310).
+
+  // Paste-to-send: files on the clipboard join the queue directly. Ignored
+  // while typing in an input (message box, name fields) so normal text
+  // pasting is never hijacked.
+  //
+  // onFiles lives below the early returns, so the listener cannot close over
+  // it directly. Instead it reads `latest` — a ref the render body repoints at
+  // the current onFiles. Assigning in an effect rather than during render
+  // keeps this safe under concurrent rendering and StrictMode's double invoke,
+  // which would otherwise let the gate and interstitial screens keep firing
+  // the previous room's onFiles.
+  const latest = useRef<{ onFiles: (files: File[]) => void; ready: boolean }>({
+    onFiles: () => undefined,
+    ready: false,
+  });
+  useEffect(() => {
+    const handler = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0 || !latest.current.ready) return;
+      event.preventDefault();
+      latest.current.onFiles(files);
+      notify('info', `Pasted ${files.length === 1 ? '1 file' : `${files.length} files`} — sending.`);
+    };
+    document.addEventListener('paste', handler);
+    return () => document.removeEventListener('paste', handler);
+  }, [notify]);
+
+  // "New room": leaves the current room, creates a fresh one (fresh code and
+  // QR), and swaps the URL without a full page reload.
+  const creatingNewRoom = useRef(false);
+  useEffect(() => {
+    if (!creatingNewRoom.current) return;
+    if (snapshot.roomId && snapshot.roomId !== roomId) {
+      creatingNewRoom.current = false;
+      navigate(`/room/${snapshot.roomId}`, { replace: true });
+    }
+  }, [snapshot.roomId, roomId, navigate]);
+
+  const repeatInputRef = useRef<HTMLInputElement>(null);
+
   const roomUrl = useMemo(
     () => (snapshot.roomId ? `${window.location.origin}/room/${snapshot.roomId}` : ''),
     [snapshot.roomId],
@@ -372,9 +423,18 @@ export function RoomPage() {
   const ready = snapshot.status === 'ready';
   const showPairing = snapshot.status === 'waiting' || snapshot.status === 'connecting-peers' || ready;
 
+  const onFiles = (files: File[]) => {
+    if (passwordEnabled) {
+      // Ask for the password in the custom dialog before anything is sent.
+      setPasswordFiles(files);
+      return;
+    }
+    void session.sendFiles(files, { zip: zipEnabled, zipLevel: 6, password: null }, sendTarget ? [sendTarget] : undefined);
+  };
+  latest.current = { onFiles, ready };
+
   // History "Send again": one-click through the stored File System Access
   // handle when available; otherwise the user re-picks the file.
-  const repeatInputRef = useRef<HTMLInputElement>(null);
   const handleSendAgain = async (entry: HistoryEntry) => {
     const result = await session.repeatSend(entry);
     if (result === 'started') return;
@@ -389,57 +449,11 @@ export function RoomPage() {
     repeatInputRef.current?.click();
   };
 
-  // "New room": leaves the current room, creates a fresh one (fresh code and
-  // QR), and swaps the URL without a full page reload.
-  const creatingNewRoom = useRef(false);
   const startNewRoom = () => {
     creatingNewRoom.current = true;
     session.leaveRoom();
     session.createRoom();
   };
-  useEffect(() => {
-    if (!creatingNewRoom.current) return;
-    if (snapshot.roomId && snapshot.roomId !== roomId) {
-      creatingNewRoom.current = false;
-      navigate(`/room/${snapshot.roomId}`, { replace: true });
-    }
-  }, [snapshot.roomId, roomId, navigate]);
-
-  const onFiles = (files: File[]) => {
-    if (passwordEnabled) {
-      // Ask for the password in the custom dialog before anything is sent.
-      setPasswordFiles(files);
-      return;
-    }
-    void session.sendFiles(files, { zip: zipEnabled, zipLevel: 6, password: null }, sendTarget ? [sendTarget] : undefined);
-  };
-
-  // Paste-to-send: files on the clipboard join the queue directly. Ignored
-  // while typing in an input (message box, name fields) so normal text
-  // pasting is never hijacked.
-  const onFilesRef = useRef(onFiles);
-  onFilesRef.current = onFiles;
-  const readyRef = useRef(ready);
-  readyRef.current = ready;
-  useEffect(() => {
-    const handler = (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-      ) {
-        return;
-      }
-      if (!readyRef.current) return;
-      const files = Array.from(event.clipboardData?.files ?? []);
-      if (files.length === 0) return;
-      event.preventDefault();
-      onFilesRef.current(files);
-      notify('info', `Pasted ${files.length === 1 ? '1 file' : `${files.length} files`} — sending.`);
-    };
-    document.addEventListener('paste', handler);
-    return () => document.removeEventListener('paste', handler);
-  }, [notify]);
 
   const confirmPasswordSend = (password: string) => {
     const files = passwordFiles;
@@ -524,7 +538,8 @@ export function RoomPage() {
 
       <OfferPanel
         offers={snapshot.offers}
-        onAcceptAll={(batchId) => session.acceptOffer(batchId)}
+        canStreamToDisk={canStreamToDisk()}
+        onAcceptAll={(batchId, writer) => session.acceptOffer(batchId, writer)}
         onAcceptSelected={(batchId, selected) => session.acceptOfferItems(batchId, selected)}
         onDecline={(batchId) => session.declineOffer(batchId)}
       />

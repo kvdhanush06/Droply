@@ -22,6 +22,7 @@ import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from './consta
 import type { DeviceKind } from './protocol';
 import { createChunkSource, type ChunkSource } from './chunkSource';
 import { zipInWorker } from './heavyTasks';
+import type { DiskWriter } from './diskStreaming';
 import { sanitizeDeviceName } from '../../utils/deviceName';
 import {
   computeAuthProof,
@@ -138,6 +139,8 @@ interface IncomingState {
   key: AesKey | null;
   paused: boolean;
   resumeTimer: number | null;
+  /** When set, decrypted chunks stream straight to disk instead of RAM. */
+  writer: DiskWriter | null;
 }
 
 /** An accepted item waiting for a free stream slot (concurrency semaphore). */
@@ -217,6 +220,8 @@ export class TransferEngine {
   private readonly outgoing = new Map<string, OutgoingState>();
   private readonly incoming = new Map<string, IncomingState>();
   private readonly offers = new Map<string, PendingOffer>();
+  /** batchId -> disk writer created during the consent gesture. */
+  private readonly pendingWriters = new Map<string, DiskWriter>();
   private readonly auths = new Map<string, PendingAuth>();
   private readonly emitTimes = new Map<string, number>();
   private readonly queue: { entries: OutgoingEntry[]; options: SendOptions }[] = [];
@@ -831,11 +836,25 @@ export class TransferEngine {
     this.rememberTombstone(batchId);
   }
 
-  /** Receiver UI answers a pending offer. Returns false when the offer is gone. */
-  respondToOffer(batchId: string, response: OfferResponse, password?: string): boolean {
+  /**
+   * Receiver UI answers a pending offer. Returns false when the offer is
+   * gone. A disk writer (from showSaveFilePicker during the consent click)
+   * streams the batch's first file straight to disk.
+   */
+  respondToOffer(batchId: string, response: OfferResponse, password?: string, writer?: DiskWriter | null): boolean {
     const pending = this.offers.get(batchId);
-    if (!pending) return false;
+    if (!pending) {
+      if (writer) void writer.abort?.().catch(() => undefined);
+      return false;
+    }
     this.offers.delete(batchId);
+    // A writer only makes sense when something is actually going to stream.
+    // Accepting everything leaves `selected` undefined rather than empty, so
+    // an explicitly empty list is the only "accepted nothing" case.
+    const accepting =
+      response.decision === 'accepted' && (response.selected === undefined || response.selected.length > 0);
+    if (writer && accepting) this.pendingWriters.set(batchId, writer);
+    else if (writer) void writer.abort?.().catch(() => undefined);
     this.events.onOfferSettled(batchId);
     pending.resolve({ ...response, password });
     return true;
@@ -1054,6 +1073,7 @@ export class TransferEngine {
         key: auth?.key ?? null,
         paused: false,
         resumeTimer: null,
+        writer: null,
       });
       if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
       this.emit(item, true);
@@ -1062,6 +1082,10 @@ export class TransferEngine {
     }
     item.secure = this.batchSecure.get(message.batchId) ?? auth?.key != null;
     item.zipped = message.file.mimeType === 'application/zip';
+    item.mimeType = message.file.mimeType;
+    const writer = this.pendingWriters.get(message.batchId) ?? null;
+    if (writer) this.pendingWriters.delete(message.batchId);
+    if (writer) item.savedToDisk = true;
     const state: IncomingState = {
       item,
       meta: message.file,
@@ -1070,6 +1094,7 @@ export class TransferEngine {
       key: auth?.key ?? null,
       paused: false,
       resumeTimer: null,
+      writer,
     };
     this.incoming.set(message.transferId, state);
     if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
@@ -1112,7 +1137,17 @@ export class TransferEngine {
       this.failIncoming(frame.transferId, 'failed', 'Transfer data was invalid.');
       return;
     }
-    state.parts.push(payload);
+    if (state.writer) {
+      try {
+        await state.writer.write(payload);
+      } catch {
+        this.sendTransferError(frame.transferId, 'Could not write the file to disk.');
+        this.failIncoming(frame.transferId, 'failed', 'Writing to disk failed.');
+        return;
+      }
+    } else {
+      state.parts.push(payload);
+    }
     state.chunksReceived += 1;
     state.item.bytesTransferred += payload.byteLength;
     if (state.item.bytesTransferred > state.meta.size) {
@@ -1157,6 +1192,28 @@ export class TransferEngine {
     if (!state || state.item.status !== 'active') return;
     if (state.item.bytesTransferred !== state.meta.size || state.chunksReceived !== state.meta.totalChunks) return;
 
+    if (state.writer) {
+      // Streaming receive: close the file; the data is already on disk.
+      const writer = state.writer;
+      state.writer = null;
+      void writer
+        .close()
+        .then(() => {
+          state.item.status = 'completed';
+          this.incoming.delete(transferId);
+          this.emit(state.item, true);
+          try {
+            this.peer.sendText(serializeControl({ type: 'transfer-ack', transferId }));
+          } catch {
+            /* ack is best-effort */
+          }
+        })
+        .catch(() => {
+          this.failIncoming(transferId, 'failed', 'Finishing the file on disk failed.');
+        });
+      return;
+    }
+
     const blob = new Blob(state.parts, { type: state.meta.mimeType });
     state.parts = [];
     // Environments without object URLs (restricted sandboxes)
@@ -1186,6 +1243,11 @@ export class TransferEngine {
     if (state.resumeTimer !== null) {
       window.clearTimeout(state.resumeTimer);
       state.resumeTimer = null;
+    }
+    if (state.writer) {
+      const writer = state.writer;
+      state.writer = null;
+      void writer.abort?.().catch(() => undefined);
     }
     state.parts = [];
     state.item.status = status;
@@ -1599,6 +1661,7 @@ export class TransferEngine {
    * tells the receiver to drop its card immediately.
    */
   cancelBatch(batchId: string, localCancel = false): void {
+    this.releasePendingWriter(batchId);
     const pending = this.offers.get(batchId);
     if (pending) {
       this.offers.delete(batchId);
@@ -1637,6 +1700,14 @@ export class TransferEngine {
       }
       this.rememberTombstone(batchId);
     }
+  }
+
+  /** Frees a disk writer whose batch never started streaming. */
+  private releasePendingWriter(batchId: string): void {
+    const writer = this.pendingWriters.get(batchId);
+    if (!writer) return;
+    this.pendingWriters.delete(batchId);
+    void writer.abort?.().catch(() => undefined);
   }
 
   /** Marks a batch as dead so late password entry can never resurrect it. */
@@ -1820,6 +1891,7 @@ export class TransferEngine {
       this.emit(entry.item, true);
     }
     this.streamWaitlist.length = 0;
+    for (const batchId of [...this.pendingWriters.keys()]) this.releasePendingWriter(batchId);
     for (const [id] of this.incoming) this.failIncoming(id, 'failed', 'Connection closed.');
     for (const [, pending] of this.offers) {
       window.clearTimeout(pending.timer);

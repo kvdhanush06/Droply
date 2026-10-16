@@ -1,22 +1,29 @@
 import { useState } from 'react';
-import { CheckCircle2, FolderUp, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, FolderUp, HardDrive, ShieldCheck, XCircle } from 'lucide-react';
 import type { OfferEntry } from '../types';
 import { formatBytes } from '../utils/format';
+import { pickDiskWriter, type DiskWriter } from '../services/transfer/diskStreaming';
 
 interface OfferPanelProps {
   offers: OfferEntry[];
-  onAcceptAll: (batchId: string) => void;
+  onAcceptAll: (batchId: string, writer?: DiskWriter | null) => void;
   onAcceptSelected: (batchId: string, selected: number[]) => void;
   onDecline: (batchId: string) => void;
+  /** True when the browser can stream the received file straight to disk. */
+  canStreamToDisk?: boolean;
 }
 
 /**
  * Receiver consent UI: every incoming batch waits here until the user
  * accepts everything, accepts selected items, or declines. Nothing is
- * written to memory before acceptance.
+ * written to memory before acceptance. When the browser supports it, the
+ * user can opt into streaming the file straight to a chosen disk location
+ * instead of buffering it in RAM — the save dialog opens inside the accept
+ * click so the browser's user-activation requirement is satisfied.
  */
-export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline }: OfferPanelProps) {
+export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, canStreamToDisk }: OfferPanelProps) {
   const [selectedByBatch, setSelectedByBatch] = useState<Map<string, Set<number>>>(new Map());
+  const [diskByBatch, setDiskByBatch] = useState<Map<string, boolean>>(new Map());
 
   if (offers.length === 0) return null;
 
@@ -34,6 +41,18 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline }:
     });
   };
 
+  const toggleDisk = (batchId: string, enabled: boolean) => {
+    setDiskByBatch((prev) => new Map(prev).set(batchId, enabled));
+  };
+
+  // The picker has to open inside the click that granted consent, so this
+  // cannot be moved out of the handler.
+  const acceptAll = async (offer: OfferEntry) => {
+    const toDisk = canStreamToDisk && diskByBatch.get(offer.batchId) === true;
+    const writer = toDisk ? await pickDiskWriter(offer.items[0]!.name) : null;
+    onAcceptAll(offer.batchId, writer);
+  };
+
   return (
     <section className="card offer-panel" aria-label="Incoming transfer requests">
       <h2>
@@ -43,6 +62,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline }:
       {offers.map((offer) => {
         const selected = selectedByBatch.get(offer.batchId) ?? new Set(offer.items.map((_, i) => i));
         const sender = offer.senderName ?? 'A device';
+        const singleFile = offer.items.length === 1;
         return (
           <div key={offer.batchId} className="offer"`offer-${offer.batchId}`}>
             <p className="offer-intro">
@@ -67,11 +87,21 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline }:
                 </li>
               ))}
             </ul>
+            {canStreamToDisk && singleFile && (
+              <label className="dropzone-toggle">
+                <input
+                  type="checkbox"
+                  checked={diskByBatch.get(offer.batchId) === true}
+                  onChange={(e) => toggleDisk(offer.batchId, e.target.checked)}
+                />
+                Save directly to disk (keeps large files out of memory)
+              </label>
+            )}
             <div className="share-row" style={{ justifyContent: 'flex-start' }}>
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                onClick={() => onAcceptAll(offer.batchId)}
+                onClick={() => void acceptAll(offer)}
                 disabled={selected.size === 0}
               >
                 <CheckCircle2 size={14} aria-hidden /> Accept all
@@ -97,6 +127,13 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline }:
           </div>
         );
       })}
+      {canStreamToDisk && (
+        <p className="hint" style={{ marginBottom: 0 }}>
+          <HardDrive size={12} aria-hidden style={{ verticalAlign: '-2px', marginRight: 4 }} />
+          Tip: for very large files, tick “Save directly to disk” — the transfer writes as it
+          downloads instead of holding the file in memory.
+        </p>
+      )}
     </section>
   );
 }
