@@ -10,12 +10,16 @@ import {
   type HistoryEntry,
 } from '../services/history/transferHistory';
 import { formatBytes } from '../utils/format';
+import { deleteHandle, canRepeatFromHandle } from '../services/history/handleStore';
 
 const STATUS_LABEL: Record<HistoryEntry['status'], string> = {
   completed: 'Complete',
   failed: 'Failed',
   cancelled: 'Cancelled',
 };
+
+/** True when the browser can reopen a sent file without re-picking it. */
+const CAN_REPEAT_FROM_HANDLE = canRepeatFromHandle();
 
 function statusClass(status: HistoryEntry['status']): string {
   switch (status) {
@@ -83,6 +87,14 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
   // back on still has to be reachable, so the panel stays.
   if (entries.length === 0 && recording) return null;
 
+  // Handles live in IndexedDB alongside the rows. Clearing or deleting a row
+  // has to drop its handle too, or the store keeps granting the browser
+  // permission to reopen files the user has deleted from their history.
+  const clearAll = () => {
+    for (const entry of entries) void deleteHandle(entry.id);
+    clearHistory();
+  };
+
   return (
     <section className="card history-panel" aria-labelledby="history-heading">
       <div className="history-head">
@@ -101,7 +113,7 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
             {recording ? 'Stop recording' : 'Record history'}
           </button>
           {entries.length > 0 && (
-            <button type="button" className="btn btn-sm btn-outline" onClick={() => clearHistory()}>
+            <button type="button" className="btn btn-sm btn-outline" onClick={clearAll}>
               <Trash2 size={14} aria-hidden /> Clear history
             </button>
           )}
@@ -182,6 +194,11 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
                     className="btn btn-sm btn-outline"
                     onClick={() => onSendAgain(entry)}
                     aria-label={`Send ${entry.name} again`}
+                    title={
+                      CAN_REPEAT_FROM_HANDLE
+                        ? 'Reopens the same file after a read-permission prompt'
+                        : 'Opens the file picker for you to choose the file again'
+                    }
                   >
                     <RotateCcw size={13} aria-hidden /> Send again
                   </button>
@@ -189,7 +206,10 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost"
-                  onClick={() => deleteHistoryEntry(entry.id)}
+                  onClick={() => {
+                    void deleteHandle(entry.id);
+                    deleteHistoryEntry(entry.id);
+                  }}
                   aria-label={`Delete ${entry.name} from history`}
                 >
                   <X size={14} aria-hidden />

@@ -100,11 +100,6 @@ export type TransferStatus =
 
 export type TransferDirection = 'outgoing' | 'incoming';
 
-export interface TransferStats {
-  bytesPerSecond: number;
-  etaSeconds: number | null;
-}
-
 export interface TransferItem {
   transferId: string;
   peerId: string;

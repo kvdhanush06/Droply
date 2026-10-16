@@ -1,10 +1,17 @@
 import { z } from 'zod';
 import { PROTOCOL_VERSION, TRANSFER_PROTOCOL } from './constants';
+import { MAX_DEVICE_NAME_LENGTH } from '../../utils/deviceName';
 import { isReservedFileName, stripInvisible } from '../../utils/safeText';
 
 export type DeviceKind = 'phone' | 'tablet' | 'laptop' | 'desktop';
 
 export const CHUNK_SIZE = 16 * 1024;
+
+/**
+ * Transfer ids are fixed width so the chunk envelope header is a fixed size
+ * and the receiver can route an interleaved chunk with a single substring.
+ */
+export const TRANSFER_ID_LENGTH = 10;
 
 export const MAX_TEXT_LENGTH = 100_000;
 export const MAX_FILE_NAME_LENGTH = 255;
@@ -34,8 +41,8 @@ export const GCM_NONCE_BYTES = 12;
 /** Smallest iteration count a peer may ask for; see the sender-side clamp. */
 export const MIN_PBKDF2_ITERATIONS = 100_000;
 
-const TRANSFER_ID_LENGTH = 10;
 const TRANSFER_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const TRANSFER_ID_PATTERN = new RegExp(`^[${TRANSFER_ID_ALPHABET}]{${TRANSFER_ID_LENGTH}}$`);
 
 /**
  * Binary chunk framing: `version ‖ transferId ‖ payload`. The transfer id in
@@ -60,7 +67,7 @@ export function unwrapChunkFrame(buffer: ArrayBuffer): { transferId: string; pay
   const bytes = new Uint8Array(buffer);
   if (bytes[0] !== CHUNK_FRAME_VERSION) return null;
   const transferId = new TextDecoder().decode(bytes.subarray(1, CHUNK_FRAME_HEADER_BYTES));
-  if (!/^[A-Za-z0-9]{10}$/.test(transferId)) return null;
+  if (!TRANSFER_ID_PATTERN.test(transferId)) return null;
   return { transferId, payload: buffer.slice(CHUNK_FRAME_HEADER_BYTES) };
 }
 
@@ -105,7 +112,9 @@ export type ControlMessage =
 /* Zod schemas — every inbound control frame is validated strictly.   */
 /* ------------------------------------------------------------------ */
 
-const transferIdSchema = z.string().regex(/^[A-Za-z0-9]{6,24}$/);
+// Fixed width, matching what the chunk envelope encodes: a control frame
+// naming a different length could never be routed to an incoming transfer.
+const transferIdSchema = z.string().regex(TRANSFER_ID_PATTERN);
 const batchIdSchema = z.string().min(6).max(MAX_BATCH_ID_LENGTH).regex(/^[A-Za-z0-9-]+$/);
 
 // Both handshake byte strings are small and fixed-size. Without a cap a peer
@@ -136,7 +145,7 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
       type: z.literal('hello'),
       protocol: z.literal(PROTOCOL_VERSION),
       /** Self-declared device name; sanitized again by the receiver. */
-      name: z.string().max(128).optional(),
+      name: z.string().max(MAX_DEVICE_NAME_LENGTH * 2).optional(),
       /** Self-declared device kind, used only for UI iconography. */
       kind: z.enum(['phone', 'tablet', 'laptop', 'desktop']).optional(),
     })
@@ -273,11 +282,6 @@ export function sanitizeRelativePath(path: string): string | undefined {
 export function zipEntryName(relativePath: string | undefined, fileName: string): string {
   const clean = relativePath ? sanitizeRelativePath(relativePath) : undefined;
   return clean ? `${clean}/${sanitizeFileName(fileName)}` : sanitizeFileName(fileName);
-}
-
-export interface ParsedControl {
-  ok: true;
-  message: ControlMessage;
 }
 
 /** Parses one JSON control frame. Returns null when the frame is invalid. */

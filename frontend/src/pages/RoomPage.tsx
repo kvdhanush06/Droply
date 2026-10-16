@@ -22,7 +22,6 @@ import type { DeviceKind } from '../services/transfer/protocol';
 import { shortPeerId } from '../utils/format';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
 import { canStreamToDisk } from '../services/transfer/diskStreaming';
-import { isZipSupported } from '../services/transfer/zip';
 
 /** Device-name form for conflicts; prefilled with the clashing name. */
 function NameConflictForm({ currentName, onSave }: { currentName: string; onSave: (name: string) => void }) {
@@ -646,7 +645,6 @@ export function RoomPage() {
           <DropZone
             disabled={!ready}
             onFiles={onFiles}
-            zipAvailable={isZipSupported()}
             zipEnabled={zipEnabled}
             onToggleZip={setZipEnabled}
             passwordEnabled={passwordEnabled}

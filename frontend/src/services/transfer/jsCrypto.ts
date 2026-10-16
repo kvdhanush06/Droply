@@ -340,6 +340,24 @@ function gf128Mul(x: Uint8Array, y: Uint8Array): Uint8Array {
   }
   return z;
 }
+/** GHASH over a sequence of 16-byte blocks, accumulating into y. */
+function ghashBlocks(h: Uint8Array, blocks: Iterable<Uint8Array>): Uint8Array {
+  const y = new Uint8Array(16);
+  for (const block of blocks) {
+    for (let i = 0; i < 16; i += 1) y[i] = y[i]! ^ block[i]!;
+    y.set(gf128Mul(y, h));
+  }
+  return y;
+}
+
+/** Splits a buffer into zero-padded 16-byte blocks. */
+function blocksOf(data: Uint8Array): Uint8Array[] {
+  const padded = new Uint8Array(Math.ceil(data.length / 16) * 16);
+  padded.set(data);
+  const blocks: Uint8Array[] = [];
+  for (let offset = 0; offset < padded.length; offset += 16) blocks.push(padded.subarray(offset, offset + 16));
+  return blocks;
+}
 
 function computeJ0(h: Uint8Array, iv: Uint8Array): Uint8Array {
   if (iv.length === 12) {
@@ -352,122 +370,92 @@ function computeJ0(h: Uint8Array, iv: Uint8Array): Uint8Array {
   const padded = new Uint8Array(Math.ceil(iv.length / 16) * 16 + 16);
   padded.set(iv, 0);
   new DataView(padded.buffer).setUint32(padded.length - 8, iv.length * 8);
-  const y = new Uint8Array(16);
-  const process = (block: Uint8Array): void => {
-    for (let i = 0; i < 16; i += 1) y[i] = y[i]! ^ block[i]!;
-    y.set(gf128Mul(y, h));
-  };
-  for (let offset = 0; offset < padded.length; offset += 16) {
-    process(new Uint8Array(padded.subarray(offset, offset + 16)));
-  }
-  return y;
+  return ghashBlocks(h, blocksOf(padded));
 }
 
 function ghash(h: Uint8Array, data: Uint8Array, additional: Uint8Array | null): Uint8Array {
-  const y = new Uint8Array(16);
-  const process = (block: Uint8Array): void => {
-    for (let i = 0; i < 16; i += 1) y[i] = y[i]! ^ block[i]!;
-    y.set(gf128Mul(y, h));
-  };
-  for (let offset = 0; offset < data.length; offset += 16) {
-    const block = new Uint8Array(16);
-    block.set(data.subarray(offset, offset + 16));
-    process(block);
+  const blocks = blocksOf(data);
+  if (additional) blocks.push(additional);
+  return ghashBlocks(h, blocks);
+}
+
+/** Increments the 32-bit counter block of a GCM J0 (bytes 12..15). */
+function inc32(counter: Uint8Array): void {
+  for (let i = 15; i >= 12; i -= 1) {
+    counter[i] = (counter[i]! + 1) & 0xff;
+    if (counter[i] !== 0) break;
   }
-  if (additional) process(additional);
-  return y;
+}
+
+/**
+ * XORs data with the AES-CTR keystream starting at J0+1.
+ *
+ * When a tag is supplied it is verified first and the keystream is never
+ * generated if it does not match, so a forged chunk reveals nothing. The
+ * counter and keystream live in their own buffers because aesEncryptBlock
+ * mutates its argument in place.
+ */
+function ctrXor(
+  keyWords: Uint32Array,
+  j0: Uint8Array,
+  data: Uint8Array,
+  tag: Uint8Array | null,
+  h: Uint8Array,
+): Uint8Array | null {
+  if (tag) {
+    const lenBlock = new Uint8Array(16);
+    new DataView(lenBlock.buffer).setUint32(12, data.length * 8);
+    const y = ghash(h, data, lenBlock);
+    // E(K, J0) into a copy, so j0 survives intact for the counters.
+    const e0 = j0.slice();
+    aesEncryptBlock(keyWords, e0);
+    let diff = 0;
+    for (let i = 0; i < 16; i += 1) diff |= y[i]! ^ e0[i]! ^ tag[i]!;
+    if (diff !== 0) return null;
+  }
+
+  const out = new Uint8Array(data.length);
+  const counter = j0.slice();
+  const ksBlock = new Uint8Array(16);
+  for (let offset = 0; offset < data.length; offset += 16) {
+    inc32(counter);
+    ksBlock.set(counter);
+    aesEncryptBlock(keyWords, ksBlock);
+    const take = Math.min(16, data.length - offset);
+    for (let i = 0; i < take; i += 1) out[offset + i] = data[offset + i]! ^ ksBlock[i]!;
+  }
+  return out;
 }
 
 /** GCM encrypt with a 12-byte IV. Returns ciphertext||tag (16 bytes). */
 export function aesGcmEncrypt(keyWords: Uint32Array, iv: Uint8Array, plaintext: Uint8Array): Uint8Array {
   if (iv.length !== 12) throw new Error('GCM fallback requires a 96-bit IV.');
-  const hBlock = new Uint8Array(16);
-  aesEncryptBlock(keyWords, hBlock);
-  const h = hBlock;
+  const h = new Uint8Array(16);
+  aesEncryptBlock(keyWords, h);
   const j0 = computeJ0(h, iv);
-
-  const inc32 = (counter: Uint8Array): void => {
-    for (let i = 15; i >= 12; i -= 1) {
-      counter[i] = (counter[i]! + 1) & 0xff;
-      if (counter[i] !== 0) break;
-    }
-  };
-
-  const ciphertext = new Uint8Array(plaintext.length);
-  // Counter and keystream live in separate buffers: aesEncryptBlock mutates
-  // its argument in place, so feeding it the counter would destroy it.
-  const counter = j0.slice();
-  const ksBlock = new Uint8Array(16);
-  for (let offset = 0; offset < plaintext.length; offset += 16) {
-    inc32(counter);
-    ksBlock.set(counter);
-    aesEncryptBlock(keyWords, ksBlock);
-    const take = Math.min(16, plaintext.length - offset);
-    for (let i = 0; i < take; i += 1) {
-      ciphertext[offset + i] = plaintext[offset + i]! ^ ksBlock[i]!;
-    }
-  }
+  const ciphertext = ctrXor(keyWords, j0, plaintext, null, h)!;
 
   const lenBlock = new Uint8Array(16);
   new DataView(lenBlock.buffer).setUint32(12, plaintext.length * 8);
   const y = ghash(h, ciphertext, lenBlock);
 
-  // E(K, J0) into a dedicated buffer: aesEncryptBlock mutates its second
-  // argument in place, and j0 must stay pristine for the CTR counters.
   const e0 = j0.slice();
   aesEncryptBlock(keyWords, e0);
-  const tag = new Uint8Array(16);
-  for (let i = 0; i < 16; i += 1) tag[i] = y[i]! ^ e0[i]!;
+  const tagOut = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) tagOut[i] = y[i]! ^ e0[i]!;
 
   const out = new Uint8Array(ciphertext.length + 16);
   out.set(ciphertext, 0);
-  out.set(tag, ciphertext.length);
+  out.set(tagOut, ciphertext.length);
   return out;
 }
 
 /** GCM decrypt/verify. Returns null when the tag fails authentication. */
 export function aesGcmDecrypt(keyWords: Uint32Array, iv: Uint8Array, data: Uint8Array): Uint8Array | null {
   if (data.length < 16) return null;
-  const tag = data.slice(data.length - 16);
-  const ciphertext = data.subarray(0, data.length - 16);
-
-  const hBlock = new Uint8Array(16);
-  aesEncryptBlock(keyWords, hBlock);
-  const h = hBlock;
-  const j0 = computeJ0(h, iv);
-
-  const lenBlock = new Uint8Array(16);
-  new DataView(lenBlock.buffer).setUint32(12, ciphertext.length * 8);
-  const y = ghash(h, ciphertext, lenBlock);
-
-  // Tag check before CTR decryption — with a copy, so j0 survives intact
-  // for the counter blocks below (see the encrypt-side comment).
-  const e0 = j0.slice();
-  aesEncryptBlock(keyWords, e0);
-  let diff = 0;
-  for (let i = 0; i < 16; i += 1) diff |= y[i]! ^ e0[i]! ^ tag[i]!;
-  if (diff !== 0) return null;
-
-  const inc32 = (counter: Uint8Array): void => {
-    for (let i = 15; i >= 12; i -= 1) {
-      counter[i] = (counter[i]! + 1) & 0xff;
-      if (counter[i] !== 0) break;
-    }
-  };
-  const plaintext = new Uint8Array(ciphertext.length);
-  // Same counter/keystream separation as the encrypt path.
-  const counter = j0.slice();
-  const ksBlock = new Uint8Array(16);
-  for (let offset = 0; offset < ciphertext.length; offset += 16) {
-    inc32(counter);
-    ksBlock.set(counter);
-    aesEncryptBlock(keyWords, ksBlock);
-    const take = Math.min(16, ciphertext.length - offset);
-    for (let i = 0; i < take; i += 1) {
-      plaintext[offset + i] = ciphertext[offset + i]! ^ ksBlock[i]!;
-    }
-  }
-  return plaintext;
+  const h = new Uint8Array(16);
+  aesEncryptBlock(keyWords, h);
+  return ctrXor(keyWords, computeJ0(h, iv), data.subarray(0, data.length - 16), data.slice(data.length - 16), h);
 }
 
 /** Constant-time byte compare. */

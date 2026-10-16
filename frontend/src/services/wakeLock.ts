@@ -15,10 +15,6 @@ type Sentinel = {
   addEventListener(type: 'release', listener: () => void): void;
 };
 
-export function isWakeLockSupported(): boolean {
-  return typeof navigator !== 'undefined' && 'wakeLock' in navigator;
-}
-
 export async function requestWakeLock(): Promise<WakeLockHandle | null> {
   try {
     const wakeLock = (navigator as Navigator & {

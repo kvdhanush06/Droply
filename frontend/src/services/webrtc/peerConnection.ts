@@ -50,10 +50,6 @@ export class PeerConnection {
     this.events = events;
   }
 
-  getState(): PeerConnectionState {
-    return this.state;
-  }
-
   isChannelOpen(): boolean {
     return this.channel !== null && this.channel.readyState === 'open';
   }
@@ -186,9 +182,9 @@ export class PeerConnection {
         void data.arrayBuffer().then((buf) => this.events.onData(buf));
       }
     };
-    channel.onerror = () => {
-      // State is surfaced through connectionState changes.
-    };
+    // No onerror handler: a DataChannel error is always followed by the
+    // RTCPeerConnection reporting the same failure through connectionState,
+    // and that path already parks transfers and drives the status badge.
   }
 
   private async createAndSendOffer(options?: RTCOfferOptions): Promise<void> {

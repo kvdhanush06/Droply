@@ -442,7 +442,7 @@ export class TransferEngine {
     const selected = new Set(response.selected ?? metas.map((_, index) => index));
     const accepted = metas
       .map((meta, index) => ({ entry: items[index]!, meta, transferId: transferIds[index]!, item: pendingItems[index]! }))
-      .filter((_, index) => selected.has(index) && index >= 0 && index < metas.length);
+      .filter((_, index) => selected.has(index));
     for (const [index, item] of pendingItems.entries()) {
       if (!selected.has(index)) {
         item.status = 'cancelled';
@@ -1063,7 +1063,6 @@ export class TransferEngine {
       this.replyFileOffset(message.transferId, existing.item.bytesTransferred);
       return;
     }
-    if (this.incoming.size >= MAX_ITEMS_PER_PEER) return;
     const item = this.makeItem(message.transferId, message.file.name, message.file.size, 'incoming');
     if (message.file.relativePath) item.name = message.file.relativePath;
     if (message.offset > 0) {
@@ -1474,6 +1473,9 @@ export class TransferEngine {
           buffer = await encryptChunk(state.key, buffer);
         }
         this.peer.sendBinary(wrapChunkFrame(state.transferId, buffer));
+        // `buffer` is the sealed frame when the batch is password-protected,
+        // so it is 28 bytes longer than the plaintext; min() pins the offset
+        // to the plaintext length either way.
         state.offset += Math.min(length, buffer.byteLength);
         state.item.bytesTransferred = Math.min(state.offset, meta.size);
         this.emit(state.item, false);

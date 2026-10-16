@@ -7,7 +7,6 @@ type FileHandles = FileSystemFileHandle[] | undefined;
 interface DropZoneProps {
   disabled: boolean;
   onFiles: (files: File[], handles?: FileHandles) => void;
-  zipAvailable?: boolean;
   zipEnabled: boolean;
   onToggleZip?: (enabled: boolean) => void;
   passwordEnabled: boolean;
@@ -90,7 +89,6 @@ async function scanDataTransfer(entries: FileSystemEntry[]): Promise<File[]> {
 export function DropZone({
   disabled,
   onFiles,
-  zipAvailable,
   zipEnabled,
   onToggleZip,
   passwordEnabled,
@@ -228,32 +226,28 @@ export function DropZone({
           <FolderPlus size={14} aria-hidden /> Choose folder
         </button>
       </div>
-      {(zipAvailable || onTogglePassword) && (
-        <div className="dropzone-toggles" onClick={(e) => e.stopPropagation()}>
-          {zipAvailable && (
-            <label className="dropzone-toggle">
-              <input
-                type="checkbox"
-                checked={zipEnabled}
-                onChange={(e) => onToggleZip?.(e.target.checked)}
-                disabled={disabled}
-              />
-              Zip before sending
-            </label>
-          )}
-          {onTogglePassword && (
-            <label className="dropzone-toggle">
-              <input
-                type="checkbox"
-                checked={passwordEnabled}
-                onChange={(e) => onTogglePassword?.(e.target.checked)}
-                disabled={disabled}
-              />
-              Password-protect
-            </label>
-          )}
-        </div>
-      )}
+      <div className="dropzone-toggles" onClick={(e) => e.stopPropagation()}>
+        <label className="dropzone-toggle">
+          <input
+            type="checkbox"
+            checked={zipEnabled}
+            onChange={(e) => onToggleZip?.(e.target.checked)}
+            disabled={disabled}
+          />
+          Zip before sending
+        </label>
+        {onTogglePassword && (
+          <label className="dropzone-toggle">
+            <input
+              type="checkbox"
+              checked={passwordEnabled}
+              onChange={(e) => onTogglePassword?.(e.target.checked)}
+              disabled={disabled}
+            />
+            Password-protect
+          </label>
+        )}
+      </div>
       <input ref={inputRef} type="file" multiple className="visually-hidden" tabIndex={-1} onChange={onInputChange} />
       <input
         ref={(el) => {

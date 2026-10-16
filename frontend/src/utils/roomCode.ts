@@ -1,6 +1,17 @@
 /** Client-side room code handling; mirrors the backend alphabet and format. */
 
-const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+/**
+ * Same 32 symbols as the server's ROOM_ID_ALPHABET: no I, O, 0 or 1, so a
+ * code read aloud or retyped from a screenshot is unambiguous.
+ */
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const ROOM_CODE_PATTERN = new RegExp(`^[${ROOM_CODE_ALPHABET}]{4}-[${ROOM_CODE_ALPHABET}]{4}$`);
+
+/** True when a string is already in the canonical "XXXX-XXXX" form. */
+export function isRoomCode(value: string): boolean {
+  return ROOM_CODE_PATTERN.test(value);
+}
 
 /**
  * Normalizes a typed/pasted room code (case, dashes and whitespace

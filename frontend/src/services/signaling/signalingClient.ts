@@ -4,6 +4,8 @@ import type {
   SignalingOutgoing,
   SignalingState,
 } from '../../types';
+import { isRoomCode } from '../../utils/roomCode';
+import { sanitizeDeviceName } from '../../utils/deviceName';
 
 const ERROR_CODES = new Set([
   'PROTOCOL_ERROR',
@@ -22,7 +24,6 @@ const ERROR_CODES = new Set([
 ]);
 
 const PEER_ID_PATTERN = /^[A-Za-z0-9]{12}$/;
-const ROOM_ID_PATTERN = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 
 /** Strictly validates a raw server message before it reaches app code. */
 export function validateServerMessage(raw: unknown): SignalingIncoming | null {
@@ -32,18 +33,22 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
 
   switch (msg.type) {
     case 'room-created':
-      if (typeof msg.roomId !== 'string' || !ROOM_ID_PATTERN.test(msg.roomId)) return null;
+      if (typeof msg.roomId !== 'string' || !isRoomCode(msg.roomId)) return null;
       if (typeof msg.peerId !== 'string' || !PEER_ID_PATTERN.test(msg.peerId)) return null;
       return {
         type: 'room-created',
         roomId: msg.roomId,
         peerId: msg.peerId,
         expiresAt: typeof msg.expiresAt === 'number' ? msg.expiresAt : 0,
-        deviceNames: Array.isArray(msg.deviceNames) ? msg.deviceNames.filter((n): n is string => typeof n === 'string') : undefined,
+        deviceNames: Array.isArray(msg.deviceNames)
+          ? msg.deviceNames
+              .map((n) => (typeof n === 'string' ? sanitizeDeviceName(n) : null))
+              .filter((n): n is string => n !== null)
+          : undefined,
       };
 
     case 'room-joined': {
-      if (typeof msg.roomId !== 'string' || !ROOM_ID_PATTERN.test(msg.roomId)) return null;
+      if (typeof msg.roomId !== 'string' || !isRoomCode(msg.roomId)) return null;
       if (typeof msg.peerId !== 'string' || !PEER_ID_PATTERN.test(msg.peerId)) return null;
       const peers = Array.isArray(msg.peers)
         ? msg.peers.filter((p): p is string => typeof p === 'string' && PEER_ID_PATTERN.test(p))
@@ -51,9 +56,8 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
       const deviceNames: Record<string, string> = {};
       if (typeof msg.deviceNames === 'object' && msg.deviceNames !== null) {
         for (const [id, name] of Object.entries(msg.deviceNames)) {
-          if (typeof id === 'string' && typeof name === 'string' && PEER_ID_PATTERN.test(id)) {
-            deviceNames[id] = name;
-          }
+          const clean = typeof name === 'string' ? sanitizeDeviceName(name) : null;
+          if (PEER_ID_PATTERN.test(id) && clean) deviceNames[id] = clean;
         }
       }
       return {
@@ -68,12 +72,15 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
 
     case 'peer-joined':
       if (typeof msg.peerId !== 'string' || !PEER_ID_PATTERN.test(msg.peerId)) return null;
+      // The server already caps these at MAX_DEVICE_NAME_LENGTH and strips
+      // control characters; sanitizing again costs nothing and means a
+      // misconfigured or hostile server cannot push a raw name through.
+      const deviceName =
+        typeof msg.deviceName === 'string' ? sanitizeDeviceName(msg.deviceName) : null;
       return {
         type: 'peer-joined',
         peerId: msg.peerId,
-        ...(typeof msg.deviceName === 'string' && msg.deviceName.length > 0 && msg.deviceName.length <= 64
-          ? { deviceName: msg.deviceName }
-          : {}),
+        ...(deviceName ? { deviceName } : {}),
       };
 
     case 'peer-left':
@@ -98,7 +105,7 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
       return typeof msg.roomId === 'string' ? { type: 'room-expired', roomId: msg.roomId } : null;
 
     case 'room-ttl':
-      if (typeof msg.roomId !== 'string' || !ROOM_ID_PATTERN.test(msg.roomId)) return null;
+      if (typeof msg.roomId !== 'string' || !isRoomCode(msg.roomId)) return null;
       if (typeof msg.expiresAt !== 'number' || !Number.isFinite(msg.expiresAt)) return null;
       return { type: 'room-ttl', roomId: msg.roomId, expiresAt: msg.expiresAt };
 

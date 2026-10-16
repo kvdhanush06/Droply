@@ -175,7 +175,5 @@ export async function decryptChunk(key: AesKey, frame: ArrayBuffer): Promise<Arr
   const plain = jsGcmDecrypt(key.raw, iv, payload);
   // The JS backend already returns a fresh buffer, but typing it as such is
   // not something its signature promises; copying is cheaper than a cast.
-  return plain === null ? null : plain.slice().buffer as ArrayBuffer;
+  return plain === null ? null : (plain.slice().buffer as ArrayBuffer);
 }
-
-export { PBKDF2_ITERATIONS };
