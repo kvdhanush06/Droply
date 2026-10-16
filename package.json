@@ -12,10 +12,13 @@
     "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build -w frontend && npm run build -w backend",
     "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend",
-    "start": "npm run start -w backend"
+    "start": "npm run start -w backend",
+    "icons": "node scripts/generate-icons.mjs",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "devDependencies": {
-    "concurrently": "^10.0.6"
+    "concurrently": "^10.0.6",
+    "playwright": "^1.63.0"
   },
   "engines": {
     "node": ">=20"

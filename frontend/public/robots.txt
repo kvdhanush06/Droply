@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
+
+# Room links are invitations. The code in the URL is the only thing that
+# grants access, so it must never end up in a search index.
 Disallow: /room/
 
-Sitemap: https://droply.example/sitemap.xml
+Sitemap: https://droply.allkvd.dev/sitemap.xml

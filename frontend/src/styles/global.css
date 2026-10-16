@@ -724,6 +724,21 @@ html.dark .message-text .tok-string {
   color: var(--brand);
 }
 
+/** Payload handed over by the OS share sheet, shown for confirmation. */
+.shared-payload {
+  max-height: 8rem;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .join-box {
   max-width: 420px;
   margin: 0 auto;
@@ -1001,6 +1016,86 @@ html.dark .message-text .tok-string {
 .prose li {
   color: var(--text-secondary);
 }
+
+.prose h3 {
+  font-size: 1.05rem;
+  margin-top: var(--space-4);
+}
+
+.prose code {
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.prose a:not(.btn) {
+  color: var(--brand);
+  text-underline-offset: 2px;
+}
+
+.page-cta {
+  margin-top: var(--space-7);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
+
+.how-steps {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.how-step {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.how-step p {
+  margin: 4px 0 0;
+}
+
+.how-step-number {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.prose-list {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.prose-list li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.prose-icon {
+  flex: none;
+  margin-top: 3px;
+}
+
+.prose-icon-yes { color: var(--success); }
+.prose-icon-no { color: var(--text-faint); }
 
 /* ---- Animations ---------------------------------------------------------------------- */
 

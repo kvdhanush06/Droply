@@ -1,22 +1,60 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, PlusCircle, LogIn, ShieldCheck, Zap, UserX, MonitorSmartphone } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRightLeft, PlusCircle, LogIn, ShieldCheck, Zap, UserX, MonitorSmartphone, Download } from 'lucide-react';
 import { useRoomSession } from '../hooks/useRoomSession';
+import { useInstallPrompt } from '../hooks/useInstallPrompt';
+import { usePageMeta } from '../hooks/usePageMeta';
 import { isWebRtcSupported } from '../config/env';
 import { normalizeRoomCode } from '../utils/roomCode';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
 import { HistoryPanel } from '../components/HistoryPanel';
+import { useToast } from '../components/Toast';
 
 export function HomePage() {
   const { session, snapshot } = useRoomSession();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const { notify } = useToast();
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [pendingCreate, setPendingCreate] = useState(false);
   const [nameDraft, setNameDraft] = useState(snapshot.deviceName ?? '');
   const [nameError, setNameError] = useState<string | null>(null);
+  const { installed, canInstall, install } = useInstallPrompt();
   const supported = isWebRtcSupported();
   const hasDeviceName = sanitizeDeviceName(nameDraft) !== null;
+
+  usePageMeta({
+    title: 'Droply — Send Files Directly Between Devices',
+    description:
+      'Move files, folders and text straight between your phone, tablet and computer over an encrypted connection. Nothing is uploaded, there are no accounts, and the server never sees your data.',
+    path: '/',
+    structuredData: {
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: 'Droply',
+      url: 'https://droply.allkvd.dev/',
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: 'Any',
+      browserRequirements: 'Requires JavaScript and WebRTC data channels',
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      description:
+        'Browser-based peer-to-peer file and text transfer. Files move directly between devices over an encrypted WebRTC connection.',
+    },
+  });
+
+  // The manifest shortcut and the OS share sheet both land here with a hint.
+  // The shared payload itself is staged for the room rather than sent, since
+  // nothing is connected until the user creates or joins one.
+  const sharedPayload = params.get('text') ?? params.get('url') ?? params.get('title');
+  const wantsRoom = params.get('action') === 'create';
+
+  useEffect(() => {
+    if (wantsRoom && supported && hasDeviceName) {
+      setPendingCreate(true);
+      session.createRoom();
+    }
+  }, [wantsRoom, supported, hasDeviceName, session]);
 
   // Once the room exists server-side, move into it.
   useEffect(() => {
@@ -59,6 +97,13 @@ export function HomePage() {
     }
     setJoinError(null);
     navigate(`/room/${code}`);
+  };
+
+  const onInstall = async () => {
+    const outcome = await install();
+    if (outcome === 'unavailable') {
+      notify('info', 'Your browser is already running Droply as an installed app, or does not offer installation.');
+    }
   };
 
   return (
@@ -171,6 +216,35 @@ export function HomePage() {
             <Zap aria-hidden /> Nothing stored on a server
           </span>
         </div>
+
+        {sharedPayload && (
+          <div className="card" style={{ marginTop: 'var(--space-5)' }} role="status">
+            <h2 style={{ fontSize: '1.05rem' }}>Ready to send</h2>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Something was shared into Droply. Create a room, connect your other device, then send it
+              across — it stays on your devices the whole way.
+            </p>
+            <pre className="shared-payload">{sharedPayload.slice(0, 500)}</pre>
+          </div>
+        )}
+
+        {canInstall && !installed && (
+          <div className="card" style={{ marginTop: 'var(--space-5)' }}>
+            <h2 style={{ fontSize: '1.05rem' }}>Install Droply</h2>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Adds it to your home screen or app launcher and opens it in its own window. Transfers
+              still need both devices online, exactly as they do in the browser.
+            </p>
+            <button type="button" className="btn btn-outline" onClick={() => void onInstall()}>
+              <Download size={16} aria-hidden /> Install Droply
+            </button>
+          </div>
+        )}
+        {installed && (
+          <p className="hint" style={{ marginTop: 'var(--space-4)' }}"installed-note">
+            Droply is installed. It runs in its own window, like a normal app.
+          </p>
+        )}
       </section>
 
       <HistoryPanel />

@@ -8,24 +8,38 @@
       name="description"
       content="Fast, private, browser-based file and text transfer between your devices. No uploads, no accounts, no cloud storage."
     />
-    <link rel="canonical" href="https://droply.example/" />
+    <link rel="canonical" href="https://droply.allkvd.dev/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Droply" />
+    <meta property="og:url" content="https://droply.allkvd.dev/" />
+    <meta property="og:locale" content="en_GB" />
     <meta property="og:title" content="Droply — Send Files Directly Between Devices" />
     <meta
       property="og:description"
       content="Fast, private, browser-based file and text transfer between your devices. No uploads, no accounts, no cloud storage."
     />
-    <meta property="og:image" content="/og-image.svg" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://droply.allkvd.dev/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Droply — send files straight between your devices." />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Droply — Send Files Directly Between Devices" />
     <meta
       name="twitter:description"
       content="Fast, private, browser-based file and text transfer between your devices. No uploads, no accounts, no cloud storage."
     />
+    <meta name="twitter:image" content="https://droply.allkvd.dev/og-image.png" />
     <meta name="theme-color" content="#0b6b5b" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0d1512" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Droply" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       // Apply the saved theme before first paint to avoid a flash of the wrong theme.
@@ -43,6 +57,20 @@
     </script>
   </head>
   <body>
+    <noscript>
+      <div style="max-width: 42rem; margin: 4rem auto; padding: 0 1.5rem; font-family: system-ui, sans-serif; line-height: 1.6">
+        <h1>Droply needs JavaScript</h1>
+        <p>
+          Droply connects two browsers directly and moves the files between them, so the whole thing
+          runs in your browser. There is no server-side copy of your data and no fallback without
+          JavaScript.
+        </p>
+        <p>
+          If you have JavaScript switched off, any browser can enable it from its settings — look for
+          “JavaScript” under Site settings or Privacy and Security.
+        </p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

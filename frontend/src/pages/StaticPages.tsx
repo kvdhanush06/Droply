@@ -1,8 +1,57 @@
-/** About / Privacy / Terms — original Droply copy. */
+import { usePageMeta, type PageMeta } from '../hooks/usePageMeta';
+import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+/**
+ * Plain informational pages. They exist because these are the questions people
+ * actually arrive with, and answering them properly is more use than a
+ * landing page full of adjectives would be.
+ */
+
+const softwareApp = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Droply',
+  applicationCategory: 'UtilitiesApplication',
+  operatingSystem: 'Any modern browser',
+  url: 'https://droply.allkvd.dev/',
+  description:
+    'Browser-based peer-to-peer file and text transfer. Files move directly between devices over an encrypted WebRTC connection.',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  featureList: [
+    'Peer-to-peer file, folder and text transfer',
+    'No account or upload required',
+    'Optional end-to-end password protection',
+    'Works between phone, tablet and computer',
+  ],
+};
+
+function Article({ meta, children }: { meta: PageMeta; children: React.ReactNode }) {
+  usePageMeta(meta);
+  return (
+    <article className="prose">
+      {children}
+      <p className="page-cta">
+        <Link to="/" className="btn btn-primary">
+          Open Droply <ArrowRight size={16} aria-hidden />
+        </Link>
+      </p>
+    </article>
+  );
+}
 
 export function AboutPage() {
   return (
-    <article className="prose">
+    <Article
+      meta={{
+        title: 'About Droply',
+        description:
+          'How Droply moves files straight between your devices: what the server does, what it never sees, and when a direct connection is not possible.',
+        path: '/about',
+        structuredData: softwareApp,
+      }}
+    >
       <h1>About Droply</h1>
       <p>
         Droply is a small tool for moving files and text between your own devices — or a friend’s —
@@ -29,13 +78,25 @@ export function AboutPage() {
         fallback. Without one, Droply will tell you the connection could not be established instead of
         silently failing.
       </p>
-    </article>
+      <p>
+        See <Link to="/privacy">Privacy</Link> for exactly what the server records, or read how{' '}
+        <Link to="/send-files-without-uploading">sending files without uploading</Link> works in
+        practice.
+      </p>
+    </Article>
   );
 }
 
 export function PrivacyPage() {
   return (
-    <article className="prose">
+    <Article
+      meta={{
+        title: 'Privacy',
+        description:
+          'What the Droply server sees, what it never sees, and what stays in your browser: file contents, text and passwords never leave your devices.',
+        path: '/privacy',
+      }}
+    >
       <h1>Privacy</h1>
       <p>
         Droply is designed to move your data between your devices with as little server involvement as
@@ -52,6 +113,7 @@ export function PrivacyPage() {
         <li>File contents — they stream directly between browsers over an encrypted WebRTC DataChannel (DTLS).</li>
         <li>Text and clipboard contents you send.</li>
         <li>Your files are never written to disk on the server; there is no upload step.</li>
+        <li>Transfer passwords. They are used to derive an encryption key on your two devices and are never transmitted.</li>
       </ul>
       <h2>TURN relays</h2>
       <p>
@@ -67,16 +129,28 @@ export function PrivacyPage() {
       </p>
       <h2>Stored on this device only</h2>
       <ul>
-        <li>Your device name and your transfer history (file names, sizes, who sent what, timestamps) live in this browser’s local storage. They are never sent to the server and survive a page refresh — use “Clear history” in the history panel to erase them.</li>
+        <li>Your device name and your transfer history (file names, sizes, who sent what, timestamps) live in this browser’s local storage. They are never sent to the server and survive a page refresh.</li>
         <li>Your device name is shared directly with the devices in your room so they can show who is sending what.</li>
       </ul>
-    </article>
+      <p>
+        The history panel has a <strong>Stop recording</strong> button, which switches recording off and
+        deletes anything already stored. It is off the record from the moment you press it — Droply
+        cannot recover it for you.
+      </p>
+    </Article>
   );
 }
 
 export function TermsPage() {
   return (
-    <article className="prose">
+    <Article
+      meta={{
+        title: 'Terms of use',
+        description:
+          'Terms for using Droply, a free peer-to-peer transfer tool. No accounts, no uploads, ephemeral rooms.',
+        path: '/terms',
+      }}
+    >
       <h1>Terms of use</h1>
       <p>
         Droply is provided “as is”, without warranties of any kind. By using it you agree that:
@@ -93,18 +167,23 @@ export function TermsPage() {
         (rate limits, room size caps, message size caps) are in place to keep the service usable for
         everyone.
       </p>
-    </article>
+    </Article>
   );
 }
 
 export function NotFoundPage() {
+  usePageMeta({
+    title: 'Page not found',
+    description: 'That page does not exist. Create a room to start sending files directly between devices.',
+    path: '/404',
+  });
   return (
     <article className="prose" style={{ textAlign: 'center', margin: '0 auto' }}>
       <h1>404 — nothing here</h1>
       <p>The page you’re looking for doesn’t exist. Maybe the room link was mistyped?</p>
-      <a href="/" className="btn btn-primary">
+      <Link to="/" className="btn btn-primary">
         Back to Droply
-      </a>
+      </Link>
     </article>
   );
 }

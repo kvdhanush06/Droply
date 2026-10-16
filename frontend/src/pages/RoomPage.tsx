@@ -22,6 +22,7 @@ import type { DeviceKind } from '../services/transfer/protocol';
 import { shortPeerId } from '../utils/format';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
 import { canStreamToDisk } from '../services/transfer/diskStreaming';
+import { usePageMeta } from '../hooks/usePageMeta';
 
 /** Device-name form for conflicts; prefilled with the clashing name. */
 function NameConflictForm({ currentName, onSave }: { currentName: string; onSave: (name: string) => void }) {
@@ -207,6 +208,13 @@ function DeviceKindIcon({ kind, size = 16 }: { kind: DeviceKind | null; size?: n
 export function RoomPage() {
   const { roomId: rawParam } = useParams<{ roomId: string }>();
   const roomId = rawParam ? normalizeRoomCode(rawParam) : null;
+  // Room links are invitation links: the code in the URL is the only thing
+  // that grants access, so it must not leak into a referrer or a share.
+  usePageMeta({
+    title: roomId ? `Room ${roomId}` : 'Room',
+    description: 'A private Droply transfer room. Files move directly between the devices in this room.',
+    path: '/room',
+  });
   const { session, snapshot } = useRoomSession();
   const navigate = useNavigate();
   const { notify } = useToast();
