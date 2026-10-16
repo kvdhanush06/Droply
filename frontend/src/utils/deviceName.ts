@@ -3,25 +3,18 @@
  * in this browser's localStorage and shared with room peers over the
  * encrypted data channel (never with the signaling server).
  */
+import { stripInvisible } from './safeText';
 
 const STORAGE_KEY = 'droply-device-name';
 export const MAX_DEVICE_NAME_LENGTH = 40;
 
 /**
- * Trims, strips control characters and caps the length. Returns null when
+ * Trims, strips invisible characters and caps the length. Returns null when
  * nothing usable remains. Applied to local input AND to names received from
  * peers (untrusted data — always rendered as text nodes by React).
  */
 export function sanitizeDeviceName(raw: string): string | null {
-  let out = '';
-  for (const ch of raw) {
-    // Drop C0/C1 controls, format characters (zero-width joiners, …) and the
-    // line/paragraph separators, all of which enable visual spoofing in
-    // device names. Interior spaces (Zs) are legitimate and kept.
-    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(ch)) continue;
-    out += ch;
-  }
-  const trimmed = out.trim().slice(0, MAX_DEVICE_NAME_LENGTH).trim();
+  const trimmed = stripInvisible(raw).trim().slice(0, MAX_DEVICE_NAME_LENGTH).trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 

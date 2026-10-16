@@ -51,55 +51,49 @@ const ctx = self as unknown as {
 ctx.onmessage = (event: MessageEvent<WorkerRequest>): void => {
   const request = event.data;
   void (async () => {
+    const { requestId } = request;
     try {
-      if (request.kind === 'read') {
-        const { file, offset, length, requestId } = request;
-        if (offset < 0 || length <= 0) throw new Error('Invalid read range.');
-        const end = Math.min(offset + length, file.size);
-        if (offset >= end) {
-          const response: WorkerResponse = {
-            kind: 'read',
-            requestId,
-            buffer: new ArrayBuffer(0),
-            byteLength: 0,
-          };
+      switch (request.kind) {
+        case 'read': {
+          const { file, offset, length } = request;
+          const end = Math.min(offset + length, file.size);
+          if (offset < 0 || offset >= end) {
+            // Nothing left to read: report an empty buffer, not an error.
+            ctx.postMessage({ kind: 'read', requestId, buffer: new ArrayBuffer(0), byteLength: 0 });
+            return;
+          }
+          const buffer = await file.slice(offset, end).arrayBuffer();
+          const response: WorkerResponse = { kind: 'read', requestId, buffer, byteLength: buffer.byteLength };
+          ctx.postMessage(response, [buffer]);
+          return;
+        }
+
+        case 'zip': {
+          const blob = await zipFilesWithProgress(request.files, request.names, request.level, (done, total) => {
+            const progress: WorkerResponse = { kind: 'zip-progress', requestId, done, total };
+            ctx.postMessage(progress);
+          });
+          const response: WorkerResponse = { kind: 'zip', requestId, blob };
           ctx.postMessage(response);
           return;
         }
-        const slice = file.slice(offset, end);
-        const buffer = await slice.arrayBuffer();
-        const response: WorkerResponse = { kind: 'read', requestId, buffer, byteLength: buffer.byteLength };
-        ctx.postMessage(response, [buffer]);
-        return;
-      }
 
-      if (request.kind === 'zip') {
-        const requestId = request.requestId;
-        const blob = await zipFilesWithProgress(request.files, request.names, request.level, (done, total) => {
-          const progress: WorkerResponse = { kind: 'zip-progress', requestId, done, total };
-          ctx.postMessage(progress);
-        });
-        const response: WorkerResponse = { kind: 'zip', requestId, blob };
-        ctx.postMessage(response);
-        return;
-      }
-
-      if (request.kind === 'pbkdf2') {
-        const requestId = request.requestId;
-        const bits = pbkdf2Sha256(
-          new TextEncoder().encode(request.password),
-          request.salt,
-          request.iterations,
-          request.outputBytes,
-        );
-        const response: WorkerResponse = { kind: 'pbkdf2', requestId, bits };
-        ctx.postMessage(response, [bits.buffer]);
-        return;
+        case 'pbkdf2': {
+          const bits = pbkdf2Sha256(
+            new TextEncoder().encode(request.password),
+            request.salt,
+            request.iterations,
+            request.outputBytes,
+          );
+          const response: WorkerResponse = { kind: 'pbkdf2', requestId, bits };
+          ctx.postMessage(response, [bits.buffer]);
+          return;
+        }
       }
     } catch (err) {
       const response: WorkerResponse = {
         kind: 'error',
-        requestId: 'requestId' in request ? request.requestId : -1,
+        requestId,
         message: err instanceof Error ? err.message : 'Worker task failed.',
       };
       ctx.postMessage(response);

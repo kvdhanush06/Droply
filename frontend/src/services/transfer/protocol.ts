@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PROTOCOL_VERSION, TRANSFER_PROTOCOL } from './constants';
+import { isReservedFileName, stripInvisible } from '../../utils/safeText';
 
 export type DeviceKind = 'phone' | 'tablet' | 'laptop' | 'desktop';
 
@@ -14,7 +15,7 @@ export const MAX_TRANSFERS_PER_SESSION = 10_000;
 export const MAX_QUEUE_FILES = 5_000;
 /** Upper bound for items declared in one offer. */
 export const MAX_OFFER_ITEMS = 5_000;
-/** Limit for the UTF-8 encoded offer frame itself. */
+/** Upper bound for the UTF-8 encoded offer frame itself. */
 export const MAX_OFFER_BYTES = 2 * 1024 * 1024;
 /** Upper bound for the sender batch id. */
 export const MAX_BATCH_ID_LENGTH = 40;
@@ -22,8 +23,16 @@ export const MAX_BATCH_ID_LENGTH = 40;
 export const SALT_BYTES = 16;
 export const KEY_BYTES = 32;
 export const PBKDF2_ITERATIONS = 250_000;
-/** Upper bound for a challenge nonce. */
-export const NONCE_BYTES = 16;
+/**
+ * Bytes of PBKDF2 output beyond the AES key that the sender proves it holds
+ * the password by hashing. Not a nonce: the GCM nonce is generated per chunk
+ * and never leaves the wire format.
+ */
+export const VERIFIER_BYTES = 16;
+/** AES-GCM nonce length. Fixed at 96 bits, which is what GCM is defined for. */
+export const GCM_NONCE_BYTES = 12;
+/** Smallest iteration count a peer may ask for; see the sender-side clamp. */
+export const MIN_PBKDF2_ITERATIONS = 100_000;
 
 const TRANSFER_ID_LENGTH = 10;
 const TRANSFER_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -99,6 +108,12 @@ export type ControlMessage =
 const transferIdSchema = z.string().regex(/^[A-Za-z0-9]{6,24}$/);
 const batchIdSchema = z.string().min(6).max(MAX_BATCH_ID_LENGTH).regex(/^[A-Za-z0-9-]+$/);
 
+// Both handshake byte strings are small and fixed-size. Without a cap a peer
+// could send a control frame holding hundreds of thousands of array
+// elements, each one cheap to validate and expensive to walk.
+const saltSchema = z.array(z.number().int().min(0).max(255)).max(SALT_BYTES);
+const proofSchema = z.array(z.number().int().min(0).max(255)).max(VERIFIER_BYTES);
+
 const fileMetaSchema = z
   .object({
     name: z.string().min(1).max(MAX_FILE_NAME_LENGTH).transform(sanitizeFileName),
@@ -114,8 +129,6 @@ const fileMetaSchema = z
   })
   .strict()
   .refine((meta) => meta.totalChunks === computeTotalChunks(meta.size, meta.chunkSize));
-
-const bytesSchema = z.array(z.number().int().min(0).max(255));
 
 export const controlMessageSchema = z.discriminatedUnion('type', [
   z
@@ -151,15 +164,15 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
     .object({
       type: z.literal('auth-challenge'),
       batchId: batchIdSchema,
-      salt: bytesSchema,
-      iterations: z.number().int().min(1000).max(1_000_000),
+      salt: saltSchema,
+      iterations: z.number().int().min(MIN_PBKDF2_ITERATIONS).max(1_000_000),
     })
     .strict(),
   z
     .object({
       type: z.literal('auth-verify'),
       batchId: batchIdSchema,
-      proof: bytesSchema,
+      proof: proofSchema,
     })
     .strict(),
   z
@@ -216,31 +229,50 @@ export function computeTotalChunks(size: number, chunkSize: number): number {
   return Math.ceil(size / chunkSize);
 }
 
-/** Strips control characters and path separators from untrusted filenames. */
+/**
+ * Cleans one untrusted path segment down to something safe to show a user
+ * and safe to hand a filesystem. Path separators become underscores, the
+ * invisible characters that enable extension spoofing are dropped, Windows
+ * reserved names are escaped, and anything that sanitizes away entirely
+ * becomes a placeholder.
+ */
 export function sanitizeFileName(name: string): string {
-  let out = '';
-  for (const ch of name) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) continue;
-    out += ch === '\\' || ch === '/' ? '_' : ch;
+  let cleaned = '';
+  for (const ch of stripInvisible(name)) {
+    cleaned += ch === '\\' || ch === '/' ? '_' : ch;
   }
-  const trimmed = out.trim();
+  // Truncating after the trim can leave a trailing space or dot, which
+  // Windows silently strips and would otherwise produce a name the user
+  // never sees.
+  let trimmed = cleaned.trim();
+  if (trimmed.length > MAX_FILE_NAME_LENGTH) trimmed = trimmed.slice(0, MAX_FILE_NAME_LENGTH).trim();
   if (trimmed.length === 0 || trimmed === '.' || trimmed === '..') return 'droply-file';
-  return trimmed.length > MAX_FILE_NAME_LENGTH ? trimmed.slice(0, MAX_FILE_NAME_LENGTH) : trimmed;
+  return isReservedFileName(trimmed) ? `_${trimmed}` : trimmed;
 }
 
 /**
  * Sanitizes a client-supplied folder path: splits on both separators, drops
- * dot segments, and re-joins with '/'. Guards against zip-slip-style
- * traversal if a path were ever used against a filesystem.
+ * dot segments, and re-joins with '/'. Returns undefined when nothing usable
+ * survives, which callers must handle rather than interpolate — an entry
+ * named "undefined/report.pdf" is worse than no folder prefix at all.
  */
 export function sanitizeRelativePath(path: string): string | undefined {
   const parts = path
     .split(/[\\/]+/)
     .map((part) => part.trim())
-    .filter((part) => part.length > 0 && part !== '.' && part !== '..');
+    .filter((part) => part.length > 0 && part !== '.' && part !== '..')
+    .slice(0, 32);
   if (parts.length === 0) return undefined;
-  return parts.slice(0, 32).map(sanitizeFileName).join('/');
+  return parts.map(sanitizeFileName).join('/');
+}
+
+/**
+ * The name a file takes inside a zipped batch: its folder path followed by
+ * the file's own name, or just the name when there is no usable path.
+ */
+export function zipEntryName(relativePath: string | undefined, fileName: string): string {
+  const clean = relativePath ? sanitizeRelativePath(relativePath) : undefined;
+  return clean ? `${clean}/${sanitizeFileName(fileName)}` : sanitizeFileName(fileName);
 }
 
 export interface ParsedControl {

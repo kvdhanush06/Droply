@@ -14,64 +14,72 @@ export interface ChunkSource {
 interface PendingRequest {
   resolve: (buffer: ArrayBuffer) => void;
   reject: (err: Error) => void;
-  file: File;
-  length: number;
 }
 
 /**
- * Worker-backed chunk reader. Requests are serialized per worker; a small
- * pool spreads concurrent reads of different files across threads.
+ * Worker-backed chunk reader. A small pool spreads reads of different files
+ * across threads; requests are keyed by their id rather than by the worker
+ * that will answer them.
+ *
+ * That distinction matters. A worker handles one read at a time, but the
+ * engine will happily have several in flight at once - with the default pool
+ * of two and three concurrent streams per peer, two reads can land on the
+ * same worker. Keying the pending map by worker silently drops the first
+ * promise, and the transfer stalls with no error and no way out.
  */
 export class WorkerChunkSource implements ChunkSource {
   private readonly workers: Worker[] = [];
-  private readonly pending = new Map<Worker, PendingRequest>();
-  private nextIndex = 0;
+  private readonly pending = new Map<number, PendingRequest>();
+  private nextId = 1;
+  private nextWorker = 0;
+  private disposed = false;
 
   constructor(workerCount: number) {
-    for (let i = 0; i < Math.max(1, workerCount); i += 1) {
+    const size = Math.max(1, Math.floor(workerCount));
+    for (let i = 0; i < size; i += 1) {
       const worker = new Worker(new URL('./transferWorker.ts', import.meta.url), { type: 'module' });
       worker.onmessage = (event: MessageEvent) => {
-        const response = event.data as { kind: string; requestId?: number; buffer?: ArrayBuffer; message?: string };
-        const pending = this.pending.get(worker);
+        const response = event.data as { requestId?: number; kind: string; buffer?: ArrayBuffer; message?: string };
+        const requestId = response.requestId;
+        if (typeof requestId !== 'number') return;
+        const pending = this.pending.get(requestId);
         if (!pending) return;
-        this.pending.delete(worker);
+        this.pending.delete(requestId);
         if (response.kind === 'error') {
           pending.reject(new Error(response.message ?? 'Worker read failed.'));
           return;
         }
-        const buffer = response.buffer ?? new ArrayBuffer(0);
-        pending.resolve(buffer);
+        pending.resolve(response.buffer ?? new ArrayBuffer(0));
       };
-      worker.onerror = () => {
-        const pending = this.pending.get(worker);
-        if (pending) {
-          this.pending.delete(worker);
-          pending.reject(new Error('Worker crashed while reading.'));
-        }
-      };
+      worker.onerror = () => this.failAll(new Error('Worker crashed while reading.'));
       this.workers.push(worker);
     }
   }
 
   async read(entry: FileMeta & { file: File }, offset: number, length: number): Promise<ArrayBuffer> {
-    const worker = this.workers[this.nextIndex % this.workers.length]!;
-    this.nextIndex += 1;
+    if (this.disposed || this.workers.length === 0) {
+      throw new Error('The chunk reader has been closed.');
+    }
+    const requestId = this.nextId++;
+    const worker = this.workers[this.nextWorker % this.workers.length]!;
+    this.nextWorker += 1;
     return new Promise<ArrayBuffer>((resolve, reject) => {
-      this.pending.set(worker, { resolve, reject, file: entry.file, length });
-      worker.postMessage({
-        kind: 'read',
-        requestId: Date.now() ^ Math.floor(Math.random() * 0xffffffff),
-        file: entry.file,
-        offset,
-        length,
-      });
+      this.pending.set(requestId, { resolve, reject });
+      worker.postMessage({ kind: 'read', requestId, file: entry.file, offset, length });
     });
   }
 
+  /** Nothing can complete once the pool is gone, so reject rather than hang. */
+  private failAll(error: Error): void {
+    for (const [, pending] of this.pending) pending.reject(error);
+    this.pending.clear();
+  }
+
   dispose(): void {
+    this.disposed = true;
+    this.failAll(new Error('The chunk reader has been closed.'));
     for (const worker of this.workers) worker.terminate();
     this.workers.length = 0;
-    this.pending.clear();
   }
 }
 
@@ -80,8 +88,7 @@ export class InlineChunkSource implements ChunkSource {
   async read(entry: FileMeta & { file: File }, offset: number, length: number): Promise<ArrayBuffer> {
     const end = Math.min(offset + length, entry.file.size);
     if (offset >= end) return new ArrayBuffer(0);
-    const slice = entry.file.slice(offset, end);
-    return slice.arrayBuffer();
+    return entry.file.slice(offset, end).arrayBuffer();
   }
 
   dispose(): void {
@@ -89,8 +96,7 @@ export class InlineChunkSource implements ChunkSource {
   }
 }
 
-/** True when the environment supports module workers. */
-export function workersAvailable(): boolean {
+function workersAvailable(): boolean {
   return typeof Worker !== 'undefined';
 }
 
@@ -99,7 +105,8 @@ export function createChunkSource(poolSize = 2): ChunkSource {
     try {
       return new WorkerChunkSource(poolSize);
     } catch {
-      /* fall through to inline */
+      // Older engines can construct a Worker but reject module workers.
+      return new InlineChunkSource();
     }
   }
   return new InlineChunkSource();

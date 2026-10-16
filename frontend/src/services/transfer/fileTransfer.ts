@@ -5,6 +5,7 @@ import {
   MAX_OFFER_BYTES,
   MAX_QUEUE_FILES,
   MAX_TRANSFERS_PER_SESSION,
+  MIN_PBKDF2_ITERATIONS,
   computeTotalChunks,
   generateTransferId,
   parseControlMessage,
@@ -14,6 +15,7 @@ import {
   offerByteSize,
   unwrapChunkFrame,
   wrapChunkFrame,
+  zipEntryName,
   type ControlMessage,
   type FileMeta,
   type OfferDecision,
@@ -25,10 +27,9 @@ import { zipInWorker } from './heavyTasks';
 import type { DiskWriter } from './diskStreaming';
 import { sanitizeDeviceName } from '../../utils/deviceName';
 import {
-  computeAuthProof,
   createAuthChallenge,
   decryptChunk,
-  deriveSenderKey,
+  deriveSenderMaterial,
   encryptChunk,
   verifyAuthProof,
   type AesKey,
@@ -364,11 +365,7 @@ export class TransferEngine {
    */
   private async materialize(entries: OutgoingEntry[], options: SendOptions): Promise<OutgoingEntry[]> {
     if (!options.zip) return entries;
-    const treeNames = entries.map((entry) =>
-      entry.relativePath
-        ? `${sanitizeRelativePath(entry.relativePath)}/${sanitizeFileName(entry.file.name)}`
-        : sanitizeFileName(entry.file.name),
-    );
+    const treeNames = entries.map((entry) => zipEntryName(entry.relativePath, entry.file.name));
     this.events.onZipProgress?.({ phase: 'zip', done: 0, total: entries.length });
     const blob = await zipInWorker(
       entries.map((entry) => entry.file),
@@ -500,7 +497,16 @@ export class TransferEngine {
         // delivery can be synchronous (fast local loops), and the result must
         // never arrive before its waiter exists.
         const resultPromise = this.waitForAuthResult(batchId);
-        const proof = await computeAuthProof(options.password, challenge.salt, challenge.iterations);
+        // The receiver chooses the salt and the iteration count. We take its
+        // salt, but not its cost factor: a peer asking for 1000 rounds would
+        // make its own password trivially guessable, and the receiver is not
+        // the only party who has to live with that.
+        const iterations = Math.max(MIN_PBKDF2_ITERATIONS, challenge.iterations);
+        const { proof, key: derivedKey } = await deriveSenderMaterial(
+          options.password,
+          challenge.salt,
+          iterations,
+        );
         if (!this.waitForAuthNotCancelled(batchId)) {
           // The receiver abandoned the prompt (or the sender cancelled) while
           // we were deriving the proof.
@@ -518,7 +524,7 @@ export class TransferEngine {
         this.peer.sendText(serializeControl({ type: 'auth-verify', batchId, proof: [...proof] }));
         const ok = await resultPromise;
         if (ok) {
-          key = await deriveSenderKey(options.password, challenge.salt, challenge.iterations);
+          key = derivedKey;
           break;
         }
         if (attempt >= MAX_AUTH_ATTEMPTS || this.disposed) {
