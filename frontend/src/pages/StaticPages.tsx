@@ -27,7 +27,7 @@ const softwareApp = {
   ],
 };
 
-function Article({ meta, children }: { meta: PageMeta; children: React.ReactNode }) {
+function Article({ meta, children }: { meta: PageMeta; children: ReactNode }) {
   usePageMeta(meta);
   return (
     <article className="prose">
