@@ -19,13 +19,20 @@ export function RoomCountdown({ expiresAt }: { expiresAt: number | null }) {
         ? `${totalSeconds} s`
         : 'any moment';
 
+  // One sentence for screen readers. Splitting it around a decorative dot
+  // made the hidden clause land mid-sentence: "Room expires in 5 min, the
+  // timer resets whenever the room is used, extends with activity".
   return (
-    <span className="hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}"room-countdown">
+    <span
+      className="hint"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}"room-countdown"
+      title="The timer resets whenever the room is used."
+    >
       <Timer size={13} aria-hidden />
       Room expires in {label}
       <span aria-hidden>·</span>
-      <span className="visually-hidden">the timer resets whenever the room is used</span>
-      extends with activity
+      <span className="visually-hidden">the timer resets whenever the room is used.</span>
+      <span aria-hidden>extends with activity</span>
     </span>
   );
 }

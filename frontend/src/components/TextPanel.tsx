@@ -31,7 +31,15 @@ function ConversationList({
   }, [conversation.length]);
 
   return (
-    <div className="conversation" ref={listRef}"conversation" aria-label="Shared text history">
+    <div
+      className="conversation"
+      ref={listRef}"conversation"
+      role="log"
+      aria-label="Shared text history"
+      aria-live="polite"
+      aria-relevant="additions"
+      tabIndex={0}
+    >
       {conversation.map((entry) => (
         <div key={`${entry.id}-${entry.receivedAt}`} className={`message ${entry.direction}`}>
           <HighlightedText text={entry.text} />
@@ -125,9 +133,10 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: Props) {
         onChange={(e) => setDraft(e.target.value)}
         disabled={disabled}
       />
-      <p className="hint" aria-live="polite">
-        {(MAX_TEXT_LENGTH - draft.length).toLocaleString()} characters remaining
-      </p>
+      {/* Not a live region: this counter changes on every keystroke, and a
+          screen reader announcing a number 60 times a minute is unusable.
+          The textarea's own character limit is the accessible signal. */}
+      <p className="hint">{(MAX_TEXT_LENGTH - draft.length).toLocaleString()} characters remaining</p>
 
       <div className="share-row" style={{ justifyContent: 'flex-start' }}>
         <button

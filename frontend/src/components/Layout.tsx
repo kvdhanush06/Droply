@@ -20,7 +20,9 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <main id="main" className="app-main">
+      {/* tabIndex so the skip link's focus target is programmatically
+          focusable in every browser, not just the ones that guess. */}
+      <main id="main" tabIndex={-1} className="app-main">
         <div className="container">{children}</div>
       </main>
       <footer className="app-footer">

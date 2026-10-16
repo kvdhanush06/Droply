@@ -623,13 +623,15 @@ export function RoomPage() {
       <div className="room-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
           {snapshot.peers.length > 0 && (
-            <label className="label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              Send to
+            <div className="select-row">
+              <label className="label" htmlFor="send-target">
+                Send to
+              </label>
               <select
+                id="send-target"
                 className="input select-sm"
                 value={sendTarget ?? ''}
                 onChange={(e) => setSendTarget(e.target.value === '' ? null : e.target.value)}
-                aria-label="Target device for sending"
               >
                 <option value="">All devices</option>
                 {snapshot.peers
@@ -640,7 +642,7 @@ export function RoomPage() {
                     </option>
                   ))}
               </select>
-            </label>
+            </div>
           )}
           <DropZone
             disabled={!ready}
@@ -663,25 +665,25 @@ export function RoomPage() {
                   </span>
                 </h2>
                 <div className="transfer-toolbar">
-                  <label className="hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <label className="hint" htmlFor="concurrency-select">
                     Simultaneous
-                    <select
-                      className="input select-sm"
-                      value={concurrency}
-                      onChange={(e) => {
-                        const next = Number(e.target.value);
-                        setConcurrency(next);
-                        session.setConcurrentTransfers(next);
-                      }}
-                      aria-label="Simultaneous transfers per device"
-                    >
-                      {Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, i) => i + 1).map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                    </select>
                   </label>
+                  <select
+                    id="concurrency-select"
+                    className="input select-sm"
+                    value={concurrency}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setConcurrency(next);
+                      session.setConcurrentTransfers(next);
+                    }}
+                  >
+                    {Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
                   {anyActiveOutgoing && (
                     <button
                       type="button"
@@ -775,7 +777,7 @@ export function RoomPage() {
               <Users size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
               Devices in this room
             </h2>
-            <ul className="peer-list">
+            <ul className="peer-list" role="list">
               <li className="peer-row peer-self">
                 <Wifi size={16} aria-hidden color="var(--success)" />
                 <span>{snapshot.deviceName}</span>

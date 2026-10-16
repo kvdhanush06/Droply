@@ -54,10 +54,19 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
   };
 
   return (
-    <section className="card offer-panel" aria-label="Incoming transfer requests">
+    // An incoming offer is the one event in this app that happens without
+    // the user doing anything, so it has to be announced. role="alert"
+    // already implies an assertive live region.
+    <section
+      className="card offer-panel"
+      aria-label="Incoming transfer requests"
+      role="region"
+      aria-live="assertive"
+    >
       <h2>
         <ShieldCheck size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
         Incoming transfer requests
+        <span className="visually-hidden"> — {offers.length} waiting for your decision</span>
       </h2>
       {offers.map((offer) => {
         const selected = selectedByBatch.get(offer.batchId) ?? new Set(offer.items.map((_, i) => i));

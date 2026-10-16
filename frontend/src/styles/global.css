@@ -17,7 +17,7 @@
 
   --text: #10201b;
   --text-secondary: #47605a;
-  --text-faint: #7a8f89;
+  --text-faint: #687a74;
 
   --brand: #0b6b5b;
   --brand-strong: #085345;
@@ -26,9 +26,9 @@
   --accent: #12a387;
   --accent-soft: #c8ece3;
 
-  --danger: #c2402f;
+  --danger: #bc3e2e;
   --danger-soft: #fbe7e3;
-  --warning: #9a6a00;
+  --warning: #916400;
   --warning-soft: #f9efd4;
   --success: #1c7a4d;
   --success-soft: #ddf2e6;
@@ -74,9 +74,9 @@ html.dark {
 
   --text: #e8f5f0;
   --text-secondary: #a7c4ba;
-  --text-faint: #6d877e;
+  --text-faint: #6f8a81;
 
-  --brand: #12a387;
+  --brand: #14b293;
   --brand-strong: #17b795;
   --brand-soft: #123c33;
   --brand-on: #06231b;
@@ -905,9 +905,47 @@ html.dark .message-text .tok-string {
   animation: toast-in var(--speed-base) var(--ease-out);
 }
 
+.toast > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px -6px 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.toast-dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
 .toast-success { border-left: 4px solid var(--success); }
 .toast-error { border-left: 4px solid var(--danger); }
 .toast-info { border-left: 4px solid var(--info); }
+
+/** Label + control on one line, used for the two inline room selectors. */
+.select-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.select-row .label {
+  margin: 0;
+}
 
 /* ---- Footer ------------------------------------------------------------------------------ */
 

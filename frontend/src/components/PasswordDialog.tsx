@@ -8,24 +8,56 @@ interface PasswordDialogProps {
   onCancel: () => void;
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 /**
  * Custom modal for choosing a transfer password — replaces the browser's
- * window.prompt so the flow looks and behaves consistently, supports Escape
- * and overlay dismissal, and keeps focus inside the dialog.
+ * window.prompt so the flow looks and behaves consistently.
+ *
+ * It behaves like a real modal dialog: focus moves in, Tab is trapped
+ * inside, Escape and an overlay click dismiss it, and focus goes back to
+ * whatever opened it. Without the trap, Tab walked straight out into the
+ * page behind and a screen reader was left reading an invisible dialog.
  */
 export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialogProps) {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const opener = useRef<Element | null>(null);
 
   useEffect(() => {
+    opener.current = document.activeElement;
     inputRef.current?.focus();
+
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel();
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onCancel();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      // Wrap at both ends instead of letting focus escape to the page behind.
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      (opener.current as HTMLElement | null)?.focus?.();
+    };
   }, [onCancel]);
 
   const submit = (event: FormEvent) => {
@@ -50,16 +82,18 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
       }}
     >
       <div
+        ref={dialogRef}
         className="modal card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="password-dialog-heading"
+        aria-describedby="password-dialog-description"
       >
         <h2 id="password-dialog-heading" style={{ fontSize: '1.1rem' }}>
           <KeyRound size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
           Password-protect this transfer
         </h2>
-        <p className="hint" style={{ marginTop: 0 }}>
+        <p id="password-dialog-description" className="hint" style={{ marginTop: 0 }}>
           The receiving device must enter the same password to unlock {fileCount === 1 ? 'the file' : `the ${fileCount} files`}.
           The password never leaves your devices.
         </p>
