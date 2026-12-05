@@ -122,6 +122,8 @@ export interface TransferItem {
   zipped: boolean;
   /** True when the file streamed straight to disk (no in-browser Save link). */
   savedToDisk?: boolean;
+  /** True only after the receiver's whole-file SHA-256 check succeeds. */
+  integrityVerified?: boolean;
   /** Populated for completed incoming transfers. */
   downloadUrl: string | null;
 }

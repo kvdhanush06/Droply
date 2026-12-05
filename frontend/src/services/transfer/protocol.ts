@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { PROTOCOL_VERSION, TRANSFER_PROTOCOL } from './constants';
 import { MAX_DEVICE_NAME_LENGTH } from '../../utils/deviceName';
 import { isReservedFileName, stripInvisible } from '../../utils/safeText';
@@ -101,7 +102,7 @@ export type ControlMessage =
   | { type: 'auth-result'; batchId: string; ok: boolean }
   | { type: 'auth-cancel'; batchId: string }
   | { type: 'file-start'; batchId: string; transferId: string; file: FileMeta; offset: number }
-  | { type: 'file-end'; transferId: string }
+  | { type: 'file-end'; transferId: string; sha256: string }
   | { type: 'file-offset'; transferId: string; offset: number }
   | { type: 'transfer-ack'; transferId: string }
   | { type: 'transfer-cancel'; transferId: string; reason?: string }
@@ -201,7 +202,13 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
       offset: z.number().int().min(0),
     })
     .strict(),
-  z.object({ type: z.literal('file-end'), transferId: transferIdSchema }).strict(),
+  z
+    .object({
+      type: z.literal('file-end'),
+      transferId: transferIdSchema,
+      sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('file-offset'),
@@ -236,6 +243,15 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
 export function computeTotalChunks(size: number, chunkSize: number): number {
   if (size <= 0) return 0;
   return Math.ceil(size / chunkSize);
+}
+
+/** Returns a maintained incremental SHA-256 hasher for bounded file chunks. */
+export function createFileHasher() {
+  return sha256.create();
+}
+
+export function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
 }
 
 /**

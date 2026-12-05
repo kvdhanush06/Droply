@@ -493,6 +493,14 @@ export class RoomSession {
         bundle.peerKind = kind;
         this.refreshPeers();
       },
+      onProtocolMismatch: (received) => {
+        bundle.state = 'failed';
+        this.setSnapshot({
+          errorMessage: `This device uses transfer protocol v${received}, which is incompatible with this version of Droply. Update both devices and reconnect.`,
+        });
+        this.refreshPeers();
+        this.updateAggregateStatus();
+      },
       onAuthFailed: (batchId) => this.onAuthFailed(peerId, batchId),
       onZipProgress: (progress) => {
         // 'done' clears that peer's indicator; the pending items appear

@@ -7,6 +7,8 @@ import {
   MAX_TRANSFERS_PER_SESSION,
   MIN_PBKDF2_ITERATIONS,
   computeTotalChunks,
+  createFileHasher,
+  bytesToHex,
   generateTransferId,
   parseControlMessage,
   sanitizeFileName,
@@ -20,7 +22,7 @@ import {
   type FileMeta,
   type OfferDecision,
 } from './protocol';
-import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from './constants';
+import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS, PROTOCOL_VERSION } from './constants';
 import type { DeviceKind } from './protocol';
 import { createChunkSource, type ChunkSource } from './chunkSource';
 import { zipInWorker } from './heavyTasks';
@@ -74,6 +76,7 @@ export interface TransferEngineEvents {
   onPeerName?: (name: string | null) => void;
   /** The peer announced its device kind (phone/tablet/laptop/desktop). */
   onPeerKind?: (kind: DeviceKind | null) => void;
+  onProtocolMismatch?: (received: number) => void;
   /** Receiver side: the password the user entered did not match; it may retry. */
   onAuthFailed?: (batchId: string) => void;
   /** Receiver side: the user declined the password prompt; sender should fail the batch. */
@@ -120,6 +123,7 @@ interface OutgoingState {
   transferId: string;
   batchId: string;
   offset: number;
+  hasher: ReturnType<typeof createFileHasher>;
   cancelled: boolean;
   paused: boolean;
   /** True while a runSendLoop instance owns this transfer (pause-safe). */
@@ -130,6 +134,8 @@ interface OutgoingState {
   resumeTimer: number | null;
   /** Wakes the send loop waiting for the receiver's resume alignment. */
   offsetWaiter: ((offset: number | null) => void) | null;
+  /** Alignment response that arrived synchronously before its waiter was armed. */
+  pendingOffset: number | null;
 }
 
 interface IncomingState {
@@ -137,6 +143,8 @@ interface IncomingState {
   meta: FileMeta;
   parts: BlobPart[];
   chunksReceived: number;
+  hasher: ReturnType<typeof createFileHasher>;
+  expectedSha256: string | null;
   key: AesKey | null;
   paused: boolean;
   resumeTimer: number | null;
@@ -706,7 +714,19 @@ export class TransferEngine {
   private async processData(data: string | ArrayBuffer): Promise<void> {
     if (typeof data === 'string') {
       const message = parseControlMessage(data);
-      if (message) this.handleControl(message);
+      if (message) {
+        this.handleControl(message);
+      } else {
+        try {
+          const raw = JSON.parse(data) as { type?: unknown; protocol?: unknown };
+          if (raw.type === 'hello' && typeof raw.protocol === 'number' && raw.protocol !== PROTOCOL_VERSION) {
+            this.events.onProtocolMismatch?.(raw.protocol);
+          }
+        } catch {
+          // Invalid frames are ignored; this probe exists only to explain a
+          // recognized but incompatible DataChannel protocol handshake.
+        }
+      }
       return;
     }
     await this.handleChunk(data);
@@ -743,7 +763,7 @@ export class TransferEngine {
         this.onFileStart(message);
         return;
       case 'file-end':
-        this.onFileEnd(message.transferId);
+        this.onFileEnd(message.transferId, message.sha256);
         return;
       case 'file-offset':
         this.onFileOffset(message.transferId, message.offset);
@@ -1075,6 +1095,8 @@ export class TransferEngine {
         meta: message.file,
         parts: [],
         chunksReceived: 0,
+        hasher: createFileHasher(),
+        expectedSha256: null,
         key: auth?.key ?? null,
         paused: false,
         resumeTimer: null,
@@ -1096,6 +1118,8 @@ export class TransferEngine {
       meta: message.file,
       parts: [],
       chunksReceived: 0,
+      hasher: createFileHasher(),
+      expectedSha256: null,
       key: auth?.key ?? null,
       paused: false,
       resumeTimer: null,
@@ -1153,6 +1177,7 @@ export class TransferEngine {
     } else {
       state.parts.push(payload);
     }
+    state.hasher.update(new Uint8Array(payload));
     state.chunksReceived += 1;
     state.item.bytesTransferred += payload.byteLength;
     if (state.item.bytesTransferred > state.meta.size) {
@@ -1163,18 +1188,24 @@ export class TransferEngine {
     this.emit(state.item, false);
   }
 
-  private onFileEnd(transferId: string): void {
+  private onFileEnd(transferId: string, expectedSha256: string): void {
     const state = this.incoming.get(transferId);
     if (!state || state.item.status !== 'active') return;
-    this.finalizeFileEnd(transferId);
+    if (state.expectedSha256 !== null && state.expectedSha256 !== expectedSha256) {
+      this.sendTransferError(transferId, 'Conflicting file integrity declarations.');
+      this.failIncoming(transferId, 'failed', 'File integrity verification failed.');
+      return;
+    }
+    state.expectedSha256 = expectedSha256;
+    this.finalizeFileEnd(transferId, expectedSha256);
   }
 
-  private finalizeFileEnd(transferId: string): void {
+  private finalizeFileEnd(transferId: string, expectedSha256: string): void {
     const state = this.incoming.get(transferId);
     if (!state || state.item.status !== 'active') return;
 
     if (state.item.bytesTransferred === state.meta.size && state.chunksReceived === state.meta.totalChunks) {
-      this.assembleFile(transferId);
+      this.assembleFile(transferId, expectedSha256);
       return;
     }
     // Momentary reordering between the binary stream and the file-end control
@@ -1188,14 +1219,19 @@ export class TransferEngine {
         this.failIncoming(transferId, 'failed', 'The file did not arrive completely.');
         return;
       }
-      this.assembleFile(transferId);
+      this.assembleFile(transferId, expectedSha256);
     }, 1000);
   }
 
-  private assembleFile(transferId: string): void {
+  private assembleFile(transferId: string, expectedSha256: string): void {
     const state = this.incoming.get(transferId);
     if (!state || state.item.status !== 'active') return;
     if (state.item.bytesTransferred !== state.meta.size || state.chunksReceived !== state.meta.totalChunks) return;
+    if (bytesToHex(state.hasher.digest()) !== expectedSha256) {
+      this.sendTransferError(transferId, 'File integrity verification failed.');
+      this.failIncoming(transferId, 'failed', 'File integrity verification failed.');
+      return;
+    }
 
     if (state.writer) {
       // Streaming receive: close the file; the data is already on disk.
@@ -1204,6 +1240,7 @@ export class TransferEngine {
       void writer
         .close()
         .then(() => {
+          state.item.integrityVerified = true;
           state.item.status = 'completed';
           this.incoming.delete(transferId);
           this.emit(state.item, true);
@@ -1229,6 +1266,7 @@ export class TransferEngine {
       state.item.downloadUrl = null;
     }
     state.item.status = 'completed';
+    state.item.integrityVerified = true;
     this.incoming.delete(transferId);
     this.emit(state.item, true);
     try {
@@ -1308,12 +1346,14 @@ export class TransferEngine {
   private onFileOffset(transferId: string, offset: number): void {
     for (const state of this.outgoing.values()) {
       if (state.transferId !== transferId) continue;
-      if (offset !== state.offset && offset >= 0 && offset <= state.meta.size) {
-        state.offset = offset;
-        state.item.bytesTransferred = offset;
+      if (offset < 0 || offset > state.meta.size) return;
+      if (state.offsetWaiter) {
+        const waiter = state.offsetWaiter;
+        state.offsetWaiter = null;
+        waiter(offset);
+      } else {
+        state.pendingOffset = offset;
       }
-      state.offsetWaiter?.(offset);
-      state.offsetWaiter = null;
       return;
     }
   }
@@ -1356,6 +1396,8 @@ export class TransferEngine {
       transferId: id,
       batchId,
       offset: 0,
+      hasher: createFileHasher(),
+      pendingOffset: null,
       cancelled: false,
       paused: false,
       loopActive: false,
@@ -1413,6 +1455,7 @@ export class TransferEngine {
           // Receiver holds a different contiguous prefix than the sender
           // assumed: jump to it (it may be behind after lost frames, or
           // ahead when a parked read raced the disconnect).
+          await this.rebuildOutgoingHash(state, aligned);
           state.offset = aligned;
           state.item.bytesTransferred = aligned;
           this.emit(state.item, true);
@@ -1440,6 +1483,7 @@ export class TransferEngine {
             const aligned = await this.waitForOffsetAlignment(state);
             if (state.cancelled) return;
             if (aligned !== null && aligned !== state.offset && aligned >= 0 && aligned <= meta.size) {
+              await this.rebuildOutgoingHash(state, aligned);
               state.offset = aligned;
               state.item.bytesTransferred = aligned;
               this.emit(state.item, true);
@@ -1469,6 +1513,7 @@ export class TransferEngine {
         if (buffer.byteLength === 0) {
           throw new Error('The file ended before the transfer completed.');
         }
+        state.hasher.update(new Uint8Array(buffer));
         if (state.key) {
           buffer = await encryptChunk(state.key, buffer);
         }
@@ -1481,7 +1526,13 @@ export class TransferEngine {
         this.emit(state.item, false);
       }
       await this.peer.flushWrites();
-      this.peer.sendText(serializeControl({ type: 'file-end', transferId: state.transferId }));
+      this.peer.sendText(
+        serializeControl({
+          type: 'file-end',
+          transferId: state.transferId,
+          sha256: bytesToHex(state.hasher.digest()),
+        }),
+      );
       await this.waitForAck(state, ACK_TIMEOUT_MS);
       if (!state.cancelled && state.item.status === 'active') {
         state.item.status = 'completed';
@@ -1493,8 +1544,26 @@ export class TransferEngine {
     }
   }
 
+  /** Rebuilds the sender digest when resume alignment rewinds or advances. */
+  private async rebuildOutgoingHash(state: OutgoingState, offset: number): Promise<void> {
+    const hasher = createFileHasher();
+    for (let position = 0; position < offset; ) {
+      const length = Math.min(CHUNK_SIZE, offset - position);
+      const buffer = await this.chunkSource.read({ ...state.meta, file: state.file }, position, length);
+      if (buffer.byteLength !== length) throw new Error('Could not verify the resumed file prefix.');
+      hasher.update(new Uint8Array(buffer));
+      position += buffer.byteLength;
+    }
+    state.hasher = hasher;
+  }
+
   /** Waits (bounded) for the receiver's alignment reply on a resumed transfer. */
   private waitForOffsetAlignment(state: OutgoingState): Promise<number | null> {
+    if (state.pendingOffset !== null) {
+      const offset = state.pendingOffset;
+      state.pendingOffset = null;
+      return Promise.resolve(offset);
+    }
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         state.offsetWaiter = null;

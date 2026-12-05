@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Download, FileDown, FileUp, Lock, Archive, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
+import { BadgeCheck, ChevronDown, ChevronUp, Download, FileDown, FileUp, Lock, Archive, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
 import type { TransferItem } from '../types';
 import { formatBytes, formatDuration, formatPercent, formatSpeed } from '../utils/format';
 import { useEffect, useState } from 'react';
@@ -118,6 +118,11 @@ export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onR
           {item.secure && (
             <span className="badge badge-info">
               <Lock size={11} aria-hidden /> Protected
+            </span>
+          )}
+          {item.integrityVerified && (
+            <span className="badge badge-success" aria-label="File integrity verified with SHA-256">
+              <BadgeCheck size={11} aria-hidden /> SHA-256 verified
             </span>
           )}
           {item.zipped && (
