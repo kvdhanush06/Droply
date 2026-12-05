@@ -65,7 +65,11 @@ export function isOriginAllowed(
   hostHeader: string | undefined,
   config: AppConfig,
 ): boolean {
-  if (!originHeader) return true; // Non-browser clients send no Origin header.
+  // The product is browser-based. An Origin-less upgrade can still create
+  // rooms and consume process resources, so allow it only in development.
+  // In production browsers always provide Origin; native clients are not a
+  // supported signaling surface.
+  if (!originHeader) return config.allowLocalhostOrigins;
   let origin: URL;
   try {
     origin = new URL(originHeader);
