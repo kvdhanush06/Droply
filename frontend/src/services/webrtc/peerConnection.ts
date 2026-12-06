@@ -1,5 +1,6 @@
 import type { ConnectionDiagnostics, IceServerConfig, PeerConnectionState } from '../../types';
 import { TRANSFER_PROTOCOL } from '../transfer/protocol';
+import { DataChannelProtocol } from './dataChannelProtocol';
 
 const ICE_RESTART_DELAY_MS = 4000;
 
@@ -37,6 +38,10 @@ function mapState(state: RTCPeerConnectionState, restarting: boolean): PeerConne
 export class PeerConnection {
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
+  private dataChannelProtocol: DataChannelProtocol | null = null;
+  private localChannelOpen = false;
+  private remoteChannelOpen = false;
+  private openEventSent = false;
   private readonly events: PeerConnectionEvents;
   private readonly iceServers: IceServerConfig[];
   private state: PeerConnectionState = 'new';
@@ -169,22 +174,52 @@ export class PeerConnection {
   private attachChannel(channel: RTCDataChannel): void {
     channel.binaryType = 'arraybuffer';
     this.channel = channel;
+    const protocol = new DataChannelProtocol();
+    this.dataChannelProtocol = protocol;
+    this.localChannelOpen = false;
+    this.remoteChannelOpen = false;
+    this.openEventSent = false;
     channel.onopen = () => {
-      this.events.onDataChannelOpen();
+      if (this.channel !== channel || this.dataChannelProtocol !== protocol) return;
+      this.localChannelOpen = true;
+      try {
+        channel.send(protocol.createHello());
+      } catch {
+        return;
+      }
+      this.notifyChannelReady();
     };
     channel.onmessage = (event) => {
       const data = event.data as unknown;
       if (typeof data === 'string') {
-        this.events.onData(data);
+        this.receiveChannelData(protocol, data);
       } else if (data instanceof ArrayBuffer) {
-        this.events.onData(data);
+        this.receiveChannelData(protocol, data);
       } else if (data instanceof Blob) {
-        void data.arrayBuffer().then((buf) => this.events.onData(buf));
+        void data.arrayBuffer().then((buf) => this.receiveChannelData(protocol, buf));
       }
     };
     // No onerror handler: a DataChannel error is always followed by the
     // RTCPeerConnection reporting the same failure through connectionState,
     // and that path already parks transfers and drives the status badge.
+  }
+
+  private receiveChannelData(protocol: DataChannelProtocol, data: string | ArrayBuffer): void {
+    if (this.dataChannelProtocol !== protocol) return;
+    const frame = protocol.receive(data);
+    if (frame === null) return;
+    if (frame.kind === 'hello') {
+      this.remoteChannelOpen = true;
+      this.notifyChannelReady();
+      return;
+    }
+    this.events.onData(frame.payload);
+  }
+
+  private notifyChannelReady(): void {
+    if (!this.localChannelOpen || !this.remoteChannelOpen || this.openEventSent) return;
+    this.openEventSent = true;
+    this.events.onDataChannelOpen();
   }
 
   private async createAndSendOffer(options?: RTCOfferOptions): Promise<void> {
@@ -274,17 +309,22 @@ export class PeerConnection {
 
   sendText(payload: string): void {
     if (!this.isChannelOpen()) throw new Error('Data channel is not open.');
-    this.channel!.send(payload);
+    const protocol = this.dataChannelProtocol;
+    if (!protocol || !this.openEventSent) throw new Error('Data channel session is not ready.');
+    this.channel!.send(protocol.encodeText(payload));
   }
 
   sendBinary(buffer: ArrayBuffer): void {
     if (!this.isChannelOpen()) throw new Error('Data channel is not open.');
+    const protocol = this.dataChannelProtocol;
+    if (!protocol || !this.openEventSent) throw new Error('Data channel session is not ready.');
+    const frame = protocol.encodeBinary(buffer);
     try {
-      this.channel!.send(buffer);
+      this.channel!.send(frame);
     } catch {
       // Fall back to a copied view: some browsers reject a detached or
       // neutered buffer instead of queueing it.
-      this.channel!.send(new Uint8Array(buffer).slice().buffer);
+      this.channel!.send(new Uint8Array(frame).slice().buffer);
     }
   }
 
@@ -379,6 +419,10 @@ export class PeerConnection {
       }
       this.channel = null;
     }
+    this.dataChannelProtocol = null;
+    this.localChannelOpen = false;
+    this.remoteChannelOpen = false;
+    this.openEventSent = false;
     if (this.pc) {
       this.pc.onicecandidate = null;
       this.pc.onconnectionstatechange = null;
