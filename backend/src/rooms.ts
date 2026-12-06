@@ -25,7 +25,7 @@ export interface RoomManagerOptions {
   sweep?: boolean;
 }
 
-export type JoinResult = 'ok' | 'not-found' | 'full' | 'limit' | 'name-exists';
+export type JoinResult = 'ok' | 'not-found' | 'full' | 'name-exists';
 
 /**
  * Counts only. Deliberately not ids or names - these go into logs, and logs
@@ -151,7 +151,7 @@ export class RoomManager {
     return true;
   }
 
-  leaveRoom(roomId: string, peerId: string): { remaining: string[]; remainingNames: Map<string, string> } | null {
+  leaveRoom(roomId: string, peerId: string): string[] | null {
     const room = this.rooms.get(roomId);
     if (!room) return null;
     room.peers.delete(peerId);
@@ -159,14 +159,11 @@ export class RoomManager {
       this.rooms.delete(roomId);
       if (this.stats) this.stats.roomsClosed += 1;
       this.logger.info('room_closed', { room: roomId, reason: 'empty' });
-      return { remaining: [], remainingNames: new Map() };
+      return [];
     }
     this.touch(room);
     this.logger.info('peer_left', { room: roomId, peers: room.peers.size });
-    return {
-      remaining: [...room.peers.keys()],
-      remainingNames: new Map(room.peers),
-    };
+    return [...room.peers.keys()];
   }
 
   getRoom(roomId: string): Room | undefined {

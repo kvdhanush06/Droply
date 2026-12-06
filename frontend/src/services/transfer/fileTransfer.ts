@@ -142,7 +142,7 @@ interface IncomingState {
   batchId: string;
   item: TransferItem;
   meta: FileMeta;
-  parts: BlobPart[];
+  memoryParts: BlobPart[];
   chunksReceived: number;
   hasher: ReturnType<typeof createFileHasher>;
   expectedSha256: string | null;
@@ -238,7 +238,7 @@ export class TransferEngine {
   private readonly offers = new Map<string, PendingOffer>();
   /** Only manifests the user accepted may create incoming transfer state. */
   private readonly acceptedOffers = new Map<string, AcceptedOffer>();
-  private acceptedManifestCount = 0;
+  private reservedIncomingFileCount = 0;
   /** batchId -> disk writer created during the consent gesture. */
   private readonly pendingWriters = new Map<string, DiskWriter>();
   private readonly auths = new Map<string, PendingAuth>();
@@ -712,7 +712,7 @@ export class TransferEngine {
    * a file-end control frame could overtake the chunk still being
    * decrypted ahead of it.
    */
-  handleData(data: string | ArrayBuffer): void {
+  handlePeerData(data: string | ArrayBuffer): void {
     if (this.disposed) return;
     this.frameChain = this.frameChain
       .then(() => this.processData(data))
@@ -895,7 +895,7 @@ export class TransferEngine {
     const validSelection =
       new Set(selected).size === selected.length &&
       selected.every((index) => Number.isInteger(index) && index >= 0 && index < pending.offer.items.length);
-    const canReserve = this.acceptedManifestCount + selected.length <= MAX_QUEUE_FILES;
+    const canReserve = this.reservedIncomingFileCount + selected.length <= MAX_QUEUE_FILES;
     const accepted = accepting && validSelection && canReserve;
     const finalResponse: OfferResponse = accepted ? response : { decision: 'declined' };
     if (accepted) {
@@ -917,7 +917,7 @@ export class TransferEngine {
     }
     const accepted: AcceptedOffer = { secure, manifests, timer: 0 };
     this.acceptedOffers.set(batchId, accepted);
-    this.acceptedManifestCount += items.length;
+    this.reservedIncomingFileCount += items.length;
     this.scheduleAcceptedOfferExpiry(batchId, accepted);
   }
 
@@ -934,7 +934,7 @@ export class TransferEngine {
     const accepted = this.acceptedOffers.get(batchId);
     if (!accepted) return;
     window.clearTimeout(accepted.timer);
-    for (const count of accepted.manifests.values()) this.acceptedManifestCount -= count;
+    for (const count of accepted.manifests.values()) this.reservedIncomingFileCount -= count;
     this.acceptedOffers.delete(batchId);
   }
 
@@ -945,7 +945,7 @@ export class TransferEngine {
     if (count === 0) return false;
     if (count === 1) accepted!.manifests.delete(key);
     else accepted!.manifests.set(key, count - 1);
-    this.acceptedManifestCount -= 1;
+    this.reservedIncomingFileCount -= 1;
     if (accepted!.manifests.size === 0) this.clearAcceptedOffer(batchId);
     return true;
   }
@@ -1178,7 +1178,7 @@ export class TransferEngine {
         batchId: message.batchId,
         item,
         meta: message.file,
-        parts: [],
+        memoryParts: [],
         chunksReceived: 0,
         hasher: createFileHasher(),
         expectedSha256: null,
@@ -1202,7 +1202,7 @@ export class TransferEngine {
       batchId: message.batchId,
       item,
       meta: message.file,
-      parts: [],
+      memoryParts: [],
       chunksReceived: 0,
       hasher: createFileHasher(),
       expectedSha256: null,
@@ -1261,7 +1261,7 @@ export class TransferEngine {
         return;
       }
     } else {
-      state.parts.push(payload);
+      state.memoryParts.push(payload);
     }
     state.hasher.update(new Uint8Array(payload));
     state.chunksReceived += 1;
@@ -1342,8 +1342,8 @@ export class TransferEngine {
       return;
     }
 
-    const blob = new Blob(state.parts, { type: state.meta.mimeType });
-    state.parts = [];
+    const blob = new Blob(state.memoryParts, { type: state.meta.mimeType });
+    state.memoryParts = [];
     // Environments without object URLs (restricted sandboxes)
     // still complete the transfer; only the direct Save link is unavailable.
     try {
@@ -1378,7 +1378,7 @@ export class TransferEngine {
       state.writer = null;
       void writer.abort?.().catch(() => undefined);
     }
-    state.parts = [];
+    state.memoryParts = [];
     state.item.status = status;
     state.item.error = message;
     this.incoming.delete(transferId);
@@ -2069,7 +2069,7 @@ export class TransferEngine {
     this.consentBatches.clear();
     for (const batchId of this.acceptedOffers.keys()) this.clearAcceptedOffer(batchId);
     this.acceptedOffers.clear();
-    this.acceptedManifestCount = 0;
+    this.reservedIncomingFileCount = 0;
     this.earlyChallenges.clear();
     this.earlyResults.clear();
     this.batchTombstones.clear();

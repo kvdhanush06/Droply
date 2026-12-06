@@ -1,9 +1,6 @@
 import { useEffect } from 'react';
 
-/** Canonical origin. Kept in one place so the sitemap and manifest agree. */
 export const SITE_ORIGIN = 'https://droply.allkvd.dev';
-
-const OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
 
 export interface PageMeta {
   title: string;
@@ -24,16 +21,7 @@ const upsertMeta = (selector: string, attr: 'name' | 'property', key: string, co
   element.setAttribute('content', content);
 };
 
-/**
- * Sets the document title, description, canonical link and social card for
- * the current route.
- *
- * The app is client-rendered, so without this every route - the room page,
- * privacy, the informational pages - ships the same title and description to
- * crawlers and to anything sharing the link. The elements are created if they
- * are missing rather than assumed to be in index.html, because the set of
- * tags differs per page.
- */
+/** Keeps document metadata aligned with the active client-side route. */
 export function usePageMeta({ title, description, path = '/', structuredData }: PageMeta): void {
   useEffect(() => {
     const fullTitle = path === '/' ? title : `${title} · Droply`;
@@ -66,5 +54,3 @@ export function usePageMeta({ title, description, path = '/', structuredData }: 
     return () => document.getElementById(scriptId)?.remove();
   }, [title, description, path, structuredData]);
 }
-
-export { OG_IMAGE };

@@ -8,15 +8,10 @@ export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const ROOM_CODE_PATTERN = new RegExp(`^[${ROOM_CODE_ALPHABET}]{4}-[${ROOM_CODE_ALPHABET}]{4}$`);
 
-/** True when a string is already in the canonical "XXXX-XXXX" form. */
 export function isRoomCode(value: string): boolean {
   return ROOM_CODE_PATTERN.test(value);
 }
 
-/**
- * Normalizes a typed/pasted room code (case, dashes and whitespace
- * insensitive). Returns the canonical "XXXX-XXXX" form or null.
- */
 export function normalizeRoomCode(input: string): string | null {
   const cleaned = input.trim().toUpperCase().replace(/[-\s]/g, '');
   if (cleaned.length !== 8) return null;

@@ -401,13 +401,13 @@ export class SignalingServer {
     if (state.roomId === null || state.peerId === null) return;
     const roomId = state.roomId;
     const peerId = state.peerId;
-    const result = this.rooms.leaveRoom(roomId, peerId);
+    const remainingPeerIds = this.rooms.leaveRoom(roomId, peerId);
     state.roomId = null;
     state.peerId = null;
     state.deviceName = null;
     this.byPeer.delete(peerId);
-    if (result) {
-      for (const otherId of result.remaining) {
+    if (remainingPeerIds) {
+      for (const otherId of remainingPeerIds) {
         const other = this.byPeer.get(otherId);
         if (other) this.send(other, { type: 'peer-left', peerId });
       }

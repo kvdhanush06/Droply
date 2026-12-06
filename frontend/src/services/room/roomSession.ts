@@ -464,7 +464,7 @@ export class RoomSession {
         this.refreshPeers();
         this.updateAggregateStatus();
       },
-      onData: (data) => bundle.engine.handleData(data),
+      onData: (data) => bundle.engine.handlePeerData(data),
       onSignalOffer: (sdp) => this.sendSignal(peerId, { sdp }),
       onSignalAnswer: (sdp) => this.sendSignal(peerId, { sdp }),
       onSignalCandidate: (candidate) => this.sendSignal(peerId, { candidate }),

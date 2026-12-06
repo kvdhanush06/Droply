@@ -53,6 +53,14 @@ const IMMUTABLE_PREFIX = '/assets/';
 
 type Encoding = 'br' | 'gzip' | 'identity';
 
+async function statOrNull(filePath: string): Promise<fs.Stats | null> {
+  try {
+    return await fs.promises.stat(filePath);
+  } catch {
+    return null;
+  }
+}
+
 function negotiatedEncoding(header: string | undefined, type: string, size: number): Encoding {
   if (!header || !COMPRESSIBLE.test(type) || size < MIN_COMPRESS_BYTES) return 'identity';
   const accepted = header.toLowerCase();
@@ -259,20 +267,11 @@ export function createHttpServer(
     }
 
     let filePath = resolved;
-    let stat: fs.Stats | null = null;
-    try {
-      stat = await fs.promises.stat(filePath);
-    } catch {
-      stat = null;
-    }
+    let stat = await statOrNull(filePath);
 
     if (stat?.isDirectory()) {
       filePath = path.join(filePath, 'index.html');
-      try {
-        stat = await fs.promises.stat(filePath);
-      } catch {
-        stat = null;
-      }
+      stat = await statOrNull(filePath);
     }
 
     if (!stat || !stat.isFile()) {

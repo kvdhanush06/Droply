@@ -46,10 +46,14 @@ export function useInstallPrompt(): InstallState {
     window.addEventListener('beforeinstallprompt', onPrompt);
     window.addEventListener('appinstalled', onInstalled);
     const query = window.matchMedia('(display-mode: standalone)');
-    query.addEventListener('change', (e) => e.matches && setInstalled(true));
+    const onDisplayModeChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setInstalled(true);
+    };
+    query.addEventListener('change', onDisplayModeChange);
     return () => {
       window.removeEventListener('beforeinstallprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
+      query.removeEventListener('change', onDisplayModeChange);
     };
   }, []);
 

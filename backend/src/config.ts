@@ -159,26 +159,14 @@ function buildIceServers(
 ): { iceServers: IceServerConfig[]; turnUrls: string[] } {
   const servers: IceServerConfig[] = [];
 
-  const validatedStun: string[] = [];
-  for (const url of stunUrls) {
-    const parsed = stunUrl.safeParse(url);
-    if (!parsed.success) {
-      warn(`STUN_SERVERS entry ignored: "${url}" is not a stun: URL.`);
-      continue;
-    }
-    validatedStun.push(url);
-  }
+  const validatedStun = validateUrls(stunUrls, stunUrl, (url) =>
+    warn(`STUN_SERVERS entry ignored: "${url}" is not a stun: URL.`),
+  );
   servers.push({ urls: validatedStun.length > 0 ? validatedStun : ['stun:stun.l.google.com:19302'] });
 
-  const validatedTurn: string[] = [];
-  for (const url of turnUrls) {
-    const parsed = turnUrl.safeParse(url);
-    if (!parsed.success) {
-      warn(`TURN_URLS entry ignored: "${url}" is not a turn:/turns: URL.`);
-      continue;
-    }
-    validatedTurn.push(url);
-  }
+  const validatedTurn = validateUrls(turnUrls, turnUrl, (url) =>
+    warn(`TURN_URLS entry ignored: "${url}" is not a turn:/turns: URL.`),
+  );
   if (validatedTurn.length > 0) {
     if (username && username.length > 0 && credential && credential.length > 0) {
       servers.push({ urls: validatedTurn, username, credential });
@@ -190,6 +178,19 @@ function buildIceServers(
     }
   }
   return { iceServers: servers, turnUrls: validatedTurn };
+}
+
+function validateUrls(
+  urls: string[],
+  schema: typeof stunUrl,
+  warnInvalid: (url: string) => void,
+): string[] {
+  const validUrls: string[] = [];
+  for (const url of urls) {
+    if (schema.safeParse(url).success) validUrls.push(url);
+    else warnInvalid(url);
+  }
+  return validUrls;
 }
 
 export function loadConfig(

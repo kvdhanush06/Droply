@@ -175,7 +175,7 @@ async function runOnce(browser, sizeMb) {
 
     const heapBefore = await jsHeapUsedMb(pageB);
 
-// Drive the hidden input directly. Clicking the drop zone would open
+    // Drive the hidden input directly. Clicking the drop zone would open
     // showOpenFilePicker on Chromium, which Playwright does not surface as a
     // filechooser event and which cannot be dismissed from a script.
     //

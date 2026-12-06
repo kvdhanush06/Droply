@@ -58,7 +58,6 @@ export function createDroplyServer(config: AppConfig, logger: Logger): DroplySer
   return { httpServer, rooms, signaling, close };
 }
 
-/* istanbul ignore next -- process entry point */
 function main(): void {
   const logger = createLogger(process.env.LOG_LEVEL === 'debug' ? 'debug' : 'info');
   const config = loadConfig(process.env, (msg) => logger.warn('config_warning', { message: msg }));

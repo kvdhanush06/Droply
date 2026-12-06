@@ -234,23 +234,23 @@ export function parseClientMessage(
     return { ok: false, code: 'MESSAGE_TOO_LARGE', message: 'Signaling message exceeds the size limit.' };
   }
 
-  let parsed: unknown;
+  let parsedMessage: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsedMessage = JSON.parse(raw);
   } catch {
     return { ok: false, code: 'MALFORMED_MESSAGE', message: 'Message is not valid JSON.' };
   }
 
   // Oversized SDP is a size problem, not a shape problem: classify it as
   // MESSAGE_TOO_LARGE even though the zod schema would also reject it.
-  if (typeof parsed === 'object' && parsed !== null && 'sdp' in parsed) {
-    const sdp = (parsed as { sdp?: unknown }).sdp;
+  if (typeof parsedMessage === 'object' && parsedMessage !== null) {
+    const sdp = 'sdp' in parsedMessage ? parsedMessage.sdp : undefined;
     if (typeof sdp === 'string' && sdp.length > MAX_SDP_LENGTH) {
       return { ok: false, code: 'MESSAGE_TOO_LARGE', message: 'SDP payload exceeds the size limit.' };
     }
   }
 
-  const checked = clientMessageSchema.safeParse(parsed);
+  const checked = clientMessageSchema.safeParse(parsedMessage);
   if (!checked.success) {
     const issue = checked.error.issues[0];
     const pathText = issue && issue.path.length > 0 ? ` ("${issue.path.join('.')}")` : '';

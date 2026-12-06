@@ -39,6 +39,7 @@ export const PBKDF2_ITERATIONS = 250_000;
 export const VERIFIER_BYTES = 16;
 /** AES-GCM nonce length. Fixed at 96 bits, which is what GCM is defined for. */
 export const GCM_NONCE_BYTES = 12;
+export const GCM_TAG_BYTES = 16;
 /** Smallest iteration count a peer may ask for; see the sender-side clamp. */
 export const MIN_PBKDF2_ITERATIONS = 100_000;
 

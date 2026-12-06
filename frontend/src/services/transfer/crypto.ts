@@ -1,4 +1,11 @@
-import { GCM_NONCE_BYTES, KEY_BYTES, PBKDF2_ITERATIONS, SALT_BYTES, VERIFIER_BYTES } from './protocol';
+import {
+  GCM_NONCE_BYTES,
+  GCM_TAG_BYTES,
+  KEY_BYTES,
+  PBKDF2_ITERATIONS,
+  SALT_BYTES,
+  VERIFIER_BYTES,
+} from './protocol';
 import {
   aesExpandKey,
   aesGcmDecrypt as jsGcmDecrypt,
@@ -30,7 +37,7 @@ import { pbkdf2InWorker } from './heavyTasks';
 export interface AesKey {
   readonly subtle: CryptoKey | null;
   readonly raw: Uint32Array | null;
-  readonly insecure: boolean;
+  readonly usesJavaScriptFallback: boolean;
 }
 
 function subtleAvailable(): boolean {
@@ -112,12 +119,12 @@ async function importAesKey(keyMaterial: Uint8Array): Promise<AesKey> {
         false,
         ['encrypt', 'decrypt'],
       );
-      return { subtle, raw: null, insecure: false };
+      return { subtle, raw: null, usesJavaScriptFallback: false };
     } catch {
       /* fall through to the pure-JS path */
     }
   }
-  return { subtle: null, raw: aesExpandKey(keyMaterial), insecure: true };
+  return { subtle: null, raw: aesExpandKey(keyMaterial), usesJavaScriptFallback: true };
 }
 
 /** Receiver side: check a sender's proof against the expected verifier. */
@@ -143,7 +150,7 @@ export async function deriveSenderMaterial(
 /** AES-GCM encrypt one chunk with a random nonce; returns nonce‖ct‖tag. */
 export async function encryptChunk(key: AesKey, data: ArrayBuffer): Promise<ArrayBuffer> {
   const iv = crypto.getRandomValues(new Uint8Array(GCM_NONCE_BYTES));
-  if (!key.insecure && key.subtle) {
+  if (!key.usesJavaScriptFallback && key.subtle) {
     const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key.subtle, data);
     const out = new Uint8Array(iv.length + ciphertext.byteLength);
     out.set(iv, 0);
@@ -160,11 +167,10 @@ export async function encryptChunk(key: AesKey, data: ArrayBuffer): Promise<Arra
 
 /** AES-GCM decrypt one chunk; returns null when authentication fails. */
 export async function decryptChunk(key: AesKey, frame: ArrayBuffer): Promise<ArrayBuffer | null> {
-  const tagBytes = 16;
-  if (frame.byteLength < GCM_NONCE_BYTES + tagBytes) return null;
+  if (frame.byteLength < GCM_NONCE_BYTES + GCM_TAG_BYTES) return null;
   const iv = new Uint8Array(frame, 0, GCM_NONCE_BYTES);
   const payload = new Uint8Array(frame, GCM_NONCE_BYTES);
-  if (!key.insecure && key.subtle) {
+  if (!key.usesJavaScriptFallback && key.subtle) {
     try {
       return await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key.subtle, payload);
     } catch {

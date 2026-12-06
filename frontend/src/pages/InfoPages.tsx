@@ -3,13 +3,6 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Check, X } from 'lucide-react';
 import { usePageMeta, type PageMeta } from '../hooks/usePageMeta';
 
-/**
- * Informational pages for the things people actually search for when they
- * need this. Each one answers a real question and then links into the
- * product, rather than repeating the same paragraph under a different
- * keyword.
- */
-
 function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
     <li className="how-step">

@@ -8,7 +8,6 @@ interface PasswordPromptProps {
   onCancel: (batchId: string) => void;
 }
 
-/** Password gate shown on the receiving device for protected batches. */
 export function PasswordPrompt({ prompts, onSubmit, onCancel }: PasswordPromptProps) {
   const [values, setValues] = useState<Record<string, string>>({});
 

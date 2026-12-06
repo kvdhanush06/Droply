@@ -1,13 +1,6 @@
-import { usePageMeta, type PageMeta } from '../hooks/usePageMeta';
+import { usePageMeta } from '../hooks/usePageMeta';
+import { InfoPage } from './InfoPages';
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
-import type { ReactNode } from 'react';
-
-/**
- * Plain informational pages. They exist because these are the questions people
- * actually arrive with, and answering them properly is more use than a
- * landing page full of adjectives would be.
- */
 
 const softwareApp = {
   '@context': 'https://schema.org',
@@ -27,23 +20,9 @@ const softwareApp = {
   ],
 };
 
-function Article({ meta, children }: { meta: PageMeta; children: ReactNode }) {
-  usePageMeta(meta);
-  return (
-    <article className="prose">
-      {children}
-      <p className="page-cta">
-        <Link to="/" className="btn btn-primary">
-          Open Droply <ArrowRight size={16} aria-hidden />
-        </Link>
-      </p>
-    </article>
-  );
-}
-
 export function AboutPage() {
   return (
-    <Article
+    <InfoPage
       meta={{
         title: 'About Droply',
         description:
@@ -83,13 +62,13 @@ export function AboutPage() {
         <Link to="/send-files-without-uploading">sending files without uploading</Link> works in
         practice.
       </p>
-    </Article>
+    </InfoPage>
   );
 }
 
 export function PrivacyPage() {
   return (
-    <Article
+    <InfoPage
       meta={{
         title: 'Privacy',
         description:
@@ -153,13 +132,13 @@ export function PrivacyPage() {
         deletes anything already stored. It is off the record from the moment you press it — Droply
         cannot recover it for you.
       </p>
-    </Article>
+    </InfoPage>
   );
 }
 
 export function TermsPage() {
   return (
-    <Article
+    <InfoPage
       meta={{
         title: 'Terms of use',
         description:
@@ -183,7 +162,7 @@ export function TermsPage() {
         (rate limits, room size caps, message size caps) are in place to keep the service usable for
         everyone.
       </p>
-    </Article>
+    </InfoPage>
   );
 }
 
