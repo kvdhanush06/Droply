@@ -55,6 +55,19 @@ export class KeyedRateLimiter {
     this.maybeSweep(nowMs);
     let entry = this.entries.get(key);
     if (!entry) {
+      if (this.maxEntries <= 0) return false;
+      while (this.entries.size >= this.maxEntries) {
+        let oldestKey: string | undefined;
+        let oldestSeenMs = Infinity;
+        for (const [candidateKey, candidate] of this.entries) {
+          if (candidate.lastSeenMs < oldestSeenMs) {
+            oldestKey = candidateKey;
+            oldestSeenMs = candidate.lastSeenMs;
+          }
+        }
+        if (oldestKey === undefined) break;
+        this.entries.delete(oldestKey);
+      }
       entry = { bucket: new TokenBucket(this.capacityPerMinute, this.capacityPerMinute / 60, nowMs), lastSeenMs: nowMs };
       this.entries.set(key, entry);
     }
