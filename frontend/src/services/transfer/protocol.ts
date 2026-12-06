@@ -131,6 +131,7 @@ const fileMetaSchema = z
       .string()
       .max(1024)
       .optional()
+      .refine((value) => value === undefined || isValidRelativePath(value))
       .transform((value) => (value === undefined ? undefined : sanitizeRelativePath(value))),
     size: z.number().int().min(0).max(MAX_FILE_SIZE),
     mimeType: z.string().max(128),
@@ -158,7 +159,8 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
       secure: z.boolean(),
       items: z.array(fileMetaSchema).min(1).max(MAX_OFFER_ITEMS),
     })
-    .strict(),
+    .strict()
+    .refine((message) => hasUniqueManifestPaths(message.items)),
   z
     .object({
       type: z.literal('offer-response'),
@@ -201,7 +203,8 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
       file: fileMetaSchema,
       offset: z.number().int().min(0),
     })
-    .strict(),
+    .strict()
+    .refine((message) => message.offset <= message.file.size),
   z
     .object({
       type: z.literal('file-end'),
@@ -263,32 +266,71 @@ export function bytesToHex(bytes: Uint8Array): string {
  */
 export function sanitizeFileName(name: string): string {
   let cleaned = '';
-  for (const ch of stripInvisible(name)) {
-    cleaned += ch === '\\' || ch === '/' ? '_' : ch;
+  for (const ch of stripInvisible(name).normalize('NFC')) {
+    cleaned += ch === '\\' || ch === '/' || '<>:"|?*'.includes(ch) ? '_' : ch;
   }
   // Truncating after the trim can leave a trailing space or dot, which
   // Windows silently strips and would otherwise produce a name the user
   // never sees.
-  let trimmed = cleaned.trim();
-  if (trimmed.length > MAX_FILE_NAME_LENGTH) trimmed = trimmed.slice(0, MAX_FILE_NAME_LENGTH).trim();
+  let trimmed = cleaned.trim().replace(/[. ]+$/u, '');
+  if (trimmed.length > MAX_FILE_NAME_LENGTH) {
+    trimmed = trimmed.slice(0, MAX_FILE_NAME_LENGTH).trim().replace(/[. ]+$/u, '');
+  }
   if (trimmed.length === 0 || trimmed === '.' || trimmed === '..') return 'droply-file';
   return isReservedFileName(trimmed) ? `_${trimmed}` : trimmed;
 }
 
 /**
- * Sanitizes a client-supplied folder path: splits on both separators, drops
- * dot segments, and re-joins with '/'. Returns undefined when nothing usable
- * survives, which callers must handle rather than interpolate — an entry
- * named "undefined/report.pdf" is worse than no folder prefix at all.
+ * Validates and normalizes a client-supplied folder path: rejects absolute,
+ * traversing, invalid, or overlong paths; splits both separator styles and
+ * rejoins with '/'. Returns undefined for unusable paths, which callers must
+ * handle rather than interpolate into an archive entry.
  */
 export function sanitizeRelativePath(path: string): string | undefined {
+  if (!isValidRelativePath(path)) return undefined;
   const parts = path
+    .normalize('NFC')
     .split(/[\\/]+/)
     .map((part) => part.trim())
-    .filter((part) => part.length > 0 && part !== '.' && part !== '..')
-    .slice(0, 32);
+    .filter((part) => part.length > 0 && part !== '.');
   if (parts.length === 0) return undefined;
   return parts.map(sanitizeFileName).join('/');
+}
+
+/** Returns false for paths that can escape or alias a destination path. */
+function isValidRelativePath(path: string): boolean {
+  if (
+    /^[\\/]/u.test(path) ||
+    /^[a-z]:/i.test(path) ||
+    /[<>:"|?*]/u.test(path) ||
+    stripInvisible(path) !== path
+  ) {
+    return false;
+  }
+  const parts = path.normalize('NFC').split(/[\\/]+/).filter((part) => part.length > 0 && part !== '.');
+  return (
+    parts.length > 0 &&
+    parts.length <= 32 &&
+    parts.every((part) => part !== '..' && part.trim().length > 0 && part.length <= MAX_FILE_NAME_LENGTH)
+  );
+}
+
+/** Reject duplicate files and file/directory aliases on case-insensitive filesystems. */
+function hasUniqueManifestPaths(items: FileMeta[]): boolean {
+  const files = new Set<string>();
+  const directories = new Set<string>();
+  for (const item of items) {
+    const segments = [...(item.relativePath?.split('/') ?? []), item.name];
+    const path = segments.map((segment) => segment.normalize('NFC').toLowerCase()).join('/');
+    if (files.has(path) || directories.has(path)) return false;
+    for (let index = 1; index < segments.length; index += 1) {
+      const parent = segments.slice(0, index).map((segment) => segment.normalize('NFC').toLowerCase()).join('/');
+      if (files.has(parent)) return false;
+      directories.add(parent);
+    }
+    files.add(path);
+  }
+  return true;
 }
 
 /**

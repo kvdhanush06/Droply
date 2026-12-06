@@ -139,6 +139,7 @@ interface OutgoingState {
 }
 
 interface IncomingState {
+  batchId: string;
   item: TransferItem;
   meta: FileMeta;
   parts: BlobPart[];
@@ -150,6 +151,12 @@ interface IncomingState {
   resumeTimer: number | null;
   /** When set, decrypted chunks stream straight to disk instead of RAM. */
   writer: DiskWriter | null;
+}
+
+interface AcceptedOffer {
+  secure: boolean;
+  manifests: Map<string, number>;
+  timer: number;
 }
 
 /** An accepted item waiting for a free stream slot (concurrency semaphore). */
@@ -229,6 +236,9 @@ export class TransferEngine {
   private readonly outgoing = new Map<string, OutgoingState>();
   private readonly incoming = new Map<string, IncomingState>();
   private readonly offers = new Map<string, PendingOffer>();
+  /** Only manifests the user accepted may create incoming transfer state. */
+  private readonly acceptedOffers = new Map<string, AcceptedOffer>();
+  private acceptedManifestCount = 0;
   /** batchId -> disk writer created during the consent gesture. */
   private readonly pendingWriters = new Map<string, DiskWriter>();
   private readonly auths = new Map<string, PendingAuth>();
@@ -239,8 +249,6 @@ export class TransferEngine {
   private readonly meters = new Map<string, RollingMeter>();
   /** transferId -> batchId for items still awaiting the receiver's consent. */
   private readonly consentBatches = new Map<string, string>();
-  /** batchId -> secure flag, remembered from the offer until file-start. */
-  private readonly batchSecure = new Map<string, boolean>();
   /** Auth challenges that arrived before the sender armed its waiter (retries). */
   private readonly earlyChallenges = new Map<string, { salt: Uint8Array; iterations: number }>();
   /** Auth results that arrived before the sender armed its waiter. */
@@ -781,12 +789,15 @@ export class TransferEngine {
   }
 
   private onOffer(message: Extract<ControlMessage, { type: 'offer' }>): void {
-    if (this.offers.size >= MAX_ITEMS_PER_PEER) {
+    if (
+      this.offers.size >= MAX_ITEMS_PER_PEER ||
+      this.offers.has(message.batchId) ||
+      this.acceptedOffers.has(message.batchId)
+    ) {
       this.peer.sendText(serializeControl({ type: 'offer-response', batchId: message.batchId, decision: 'declined' }));
       return;
     }
     const offer: IncomingOffer = { batchId: message.batchId, secure: message.secure, items: message.items };
-    this.batchSecure.set(message.batchId, message.secure);
     const timer = window.setTimeout(() => {
       if (this.offers.delete(message.batchId)) {
         this.events.onOfferSettled(message.batchId);
@@ -853,6 +864,7 @@ export class TransferEngine {
    * state or stale card survives it.
    */
   withdrawAcceptedBatch(batchId: string): void {
+    this.clearAcceptedOffer(batchId);
     this.cancelBatch(batchId, false);
     const auth = this.auths.get(batchId);
     if (auth) {
@@ -879,10 +891,62 @@ export class TransferEngine {
     // an explicitly empty list is the only "accepted nothing" case.
     const accepting =
       response.decision === 'accepted' && (response.selected === undefined || response.selected.length > 0);
-    if (writer && accepting) this.pendingWriters.set(batchId, writer);
+    const selected = response.selected ?? pending.offer.items.map((_, index) => index);
+    const validSelection =
+      new Set(selected).size === selected.length &&
+      selected.every((index) => Number.isInteger(index) && index >= 0 && index < pending.offer.items.length);
+    const canReserve = this.acceptedManifestCount + selected.length <= MAX_QUEUE_FILES;
+    const accepted = accepting && validSelection && canReserve;
+    const finalResponse: OfferResponse = accepted ? response : { decision: 'declined' };
+    if (accepted) {
+      this.rememberAcceptedOffer(batchId, pending.offer.secure, selected.map((index) => pending.offer.items[index]!));
+    }
+    if (writer && accepted) this.pendingWriters.set(batchId, writer);
     else if (writer) void writer.abort?.().catch(() => undefined);
     this.events.onOfferSettled(batchId);
-    pending.resolve({ ...response, password });
+    pending.resolve({ ...finalResponse, ...(accepted ? { password } : {}) });
+    return true;
+  }
+
+  private rememberAcceptedOffer(batchId: string, secure: boolean, items: FileMeta[]): void {
+    if (items.length === 0) return;
+    const manifests = new Map<string, number>();
+    for (const item of items) {
+      const key = fileMetaKey(item);
+      manifests.set(key, (manifests.get(key) ?? 0) + 1);
+    }
+    const accepted: AcceptedOffer = { secure, manifests, timer: 0 };
+    this.acceptedOffers.set(batchId, accepted);
+    this.acceptedManifestCount += items.length;
+    this.scheduleAcceptedOfferExpiry(batchId, accepted);
+  }
+
+  private scheduleAcceptedOfferExpiry(batchId: string, accepted: AcceptedOffer): void {
+    window.clearTimeout(accepted.timer);
+    accepted.timer = window.setTimeout(() => {
+      const activeBatch = [...this.incoming.values()].some((state) => state.batchId === batchId);
+      if (activeBatch) this.scheduleAcceptedOfferExpiry(batchId, accepted);
+      else this.clearAcceptedOffer(batchId);
+    }, OFFER_TIMEOUT_MS);
+  }
+
+  private clearAcceptedOffer(batchId: string): void {
+    const accepted = this.acceptedOffers.get(batchId);
+    if (!accepted) return;
+    window.clearTimeout(accepted.timer);
+    for (const count of accepted.manifests.values()) this.acceptedManifestCount -= count;
+    this.acceptedOffers.delete(batchId);
+  }
+
+  private consumeAcceptedManifest(batchId: string, file: FileMeta): boolean {
+    const accepted = this.acceptedOffers.get(batchId);
+    const key = fileMetaKey(file);
+    const count = accepted?.manifests.get(key) ?? 0;
+    if (count === 0) return false;
+    if (count === 1) accepted!.manifests.delete(key);
+    else accepted!.manifests.set(key, count - 1);
+    this.acceptedManifestCount -= 1;
+    if (accepted!.manifests.size === 0) this.clearAcceptedOffer(batchId);
     return true;
   }
 
@@ -993,6 +1057,7 @@ export class TransferEngine {
   }
 
   private onAuthCancel(message: Extract<ControlMessage, { type: 'auth-cancel' }>): void {
+    this.clearAcceptedOffer(message.batchId);
     // Sender side: the receiver abandoned the password prompt. Wake the
     // waiting handshake so the pending items fail promptly instead of
     // sitting at "waiting" until the 5-minute auth timeout.
@@ -1026,6 +1091,7 @@ export class TransferEngine {
   cancelPassword(batchId: string): boolean {
     const auth = this.auths.get(batchId);
     if (!auth) return false;
+    this.clearAcceptedOffer(batchId);
     window.clearTimeout(auth.timer);
     this.auths.delete(batchId);
     this.rememberTombstone(batchId);
@@ -1053,6 +1119,10 @@ export class TransferEngine {
   }
 
   private onFileStart(message: Extract<ControlMessage, { type: 'file-start' }>): void {
+    if (message.offset > message.file.size) {
+      this.sendTransferError(message.transferId, 'The file offset is invalid.');
+      return;
+    }
     const auth = this.auths.get(message.batchId);
     // Keep the auth entry: a batch streams its files one by one, so files
     // 2..N of a secure batch still need the key. It is cleaned up when the
@@ -1064,12 +1134,12 @@ export class TransferEngine {
         this.auths.delete(message.batchId);
       }, AUTH_TIMEOUT_MS);
     }
-    if (this.incoming.size >= MAX_ITEMS_PER_PEER) {
-      this.sendTransferError(message.transferId, 'Too many concurrent incoming transfers.');
-      return;
-    }
     const existing = this.incoming.get(message.transferId);
     if (existing) {
+      if (existing.batchId !== message.batchId || fileMetaKey(existing.meta) !== fileMetaKey(message.file)) {
+        this.sendTransferError(message.transferId, 'The transfer does not match its accepted offer.');
+        return;
+      }
       // Resume: the sender restarted a transfer we already know about. Keep
       // the received prefix and tell the sender exactly where to continue so
       // no gap can open across the dropped link.
@@ -1083,6 +1153,20 @@ export class TransferEngine {
       this.replyFileOffset(message.transferId, existing.item.bytesTransferred);
       return;
     }
+    if (this.incoming.size >= MAX_ITEMS_PER_PEER) {
+      this.sendTransferError(message.transferId, 'Too many concurrent incoming transfers.');
+      return;
+    }
+    const accepted = this.acceptedOffers.get(message.batchId);
+    if (!accepted?.manifests.has(fileMetaKey(message.file))) {
+      this.sendTransferError(message.transferId, 'The file was not included in an accepted offer.');
+      return;
+    }
+    if (accepted.secure && !auth?.key) {
+      this.sendTransferError(message.transferId, 'Password verification is required before receiving this file.');
+      return;
+    }
+    if (!this.consumeAcceptedManifest(message.batchId, message.file)) return;
     const item = this.makeItem(message.transferId, message.file.name, message.file.size, 'incoming');
     if (message.file.relativePath) item.name = message.file.relativePath;
     if (message.offset > 0) {
@@ -1091,6 +1175,7 @@ export class TransferEngine {
       // from the beginning instead of leaving a hole.
       item.bytesTransferred = 0;
       this.incoming.set(message.transferId, {
+        batchId: message.batchId,
         item,
         meta: message.file,
         parts: [],
@@ -1107,13 +1192,14 @@ export class TransferEngine {
       this.replyFileOffset(message.transferId, 0);
       return;
     }
-    item.secure = this.batchSecure.get(message.batchId) ?? auth?.key != null;
+    item.secure = accepted.secure || auth?.key != null;
     item.zipped = message.file.mimeType === 'application/zip';
     item.mimeType = message.file.mimeType;
     const writer = this.pendingWriters.get(message.batchId) ?? null;
     if (writer) this.pendingWriters.delete(message.batchId);
     if (writer) item.savedToDisk = true;
     const state: IncomingState = {
+      batchId: message.batchId,
       item,
       meta: message.file,
       parts: [],
@@ -1981,7 +2067,9 @@ export class TransferEngine {
     this.auths.clear();
     this.meters.clear();
     this.consentBatches.clear();
-    this.batchSecure.clear();
+    for (const batchId of this.acceptedOffers.keys()) this.clearAcceptedOffer(batchId);
+    this.acceptedOffers.clear();
+    this.acceptedManifestCount = 0;
     this.earlyChallenges.clear();
     this.earlyResults.clear();
     this.batchTombstones.clear();
@@ -1990,4 +2078,8 @@ export class TransferEngine {
     this.queue.length = 0;
     this.chunkSource.dispose();
   }
+}
+
+function fileMetaKey(file: FileMeta): string {
+  return JSON.stringify([file.name, file.relativePath ?? null, file.size, file.mimeType, file.chunkSize, file.totalChunks]);
 }
