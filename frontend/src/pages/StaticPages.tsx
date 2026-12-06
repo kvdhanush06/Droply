@@ -93,7 +93,7 @@ export function PrivacyPage() {
       meta={{
         title: 'Privacy',
         description:
-          'What the Droply server sees, what it never sees, and what stays in your browser: file contents, text and passwords never leave your devices.',
+          'What Droply servers, network services and connected peers can observe during a browser-to-browser transfer.',
         path: '/privacy',
       }}
     >
@@ -104,9 +104,10 @@ export function PrivacyPage() {
       </p>
       <h2>What the server sees</h2>
       <ul>
-        <li>Room codes and anonymous peer identifiers, kept in memory only.</li>
-        <li>WebRTC signaling metadata (connection descriptions and network candidates).</li>
-        <li>Operational logs such as “room created” or “peer disconnected” — never file or message contents.</li>
+        <li>Room codes, temporary peer identifiers, device names, connection events and room timing while a room is active.</li>
+        <li>WebRTC signaling metadata, including connection descriptions and ICE candidates.</li>
+        <li>The signaling process receives client network addresses. Some operational log events include an address, and the hosting provider may retain network or request metadata under its own policies.</li>
+        <li>Application logs do not intentionally include file contents, text messages, clipboard contents, passwords, SDP or ICE candidate strings.</li>
       </ul>
       <h2>What the server never sees</h2>
       <ul>
@@ -119,13 +120,28 @@ export function PrivacyPage() {
       <p>
         If the operator configures a TURN server and your network blocks direct connections, your traffic
         may be relayed through that TURN server. Relayed traffic is still encrypted with DTLS, but the
-        relay operator could observe connection metadata (timing, volume). If no TURN server is
-        configured, connections that can’t be established directly simply fail with a clear message.
+        relay operator processes network addresses and can observe connection metadata such as timing and
+        traffic volume. The signaling service coordinates the connection but does not store transfer data.
+        If no TURN server is configured, connections that can’t be established directly simply fail with
+        a clear message.
+      </p>
+      <h2>Network-address privacy</h2>
+      <p>
+        A direct ICE connection can expose network-address information to the other device. STUN helps
+        discover connectivity; it is not an anonymity service. A TURN-only connection can hide a direct
+        address from the other peer by using relay candidates, but the TURN provider still sees the
+        network connection. Relay-only mode is not currently offered as a user setting.
+      </p>
+      <p>
+        DTLS protects data-channel traffic between the two browser endpoints. It does not verify a
+        person’s identity or protect a compromised device, malicious browser extension, or content that
+        the recipient chooses to save or share. A matching transfer size is not proof of who sent a file.
       </p>
       <h2>Data you share stays between peers</h2>
       <p>
-        Anyone with the room link can join until the room fills or expires, so treat room links like
-        invitations: share them only with devices and people you trust.
+        Anyone with the room code can attempt to join until the room fills or expires. Room membership is
+        temporary and capacity-limited; a room code is not a verified identity or a high-entropy secret.
+        Share it only with intended recipients.
       </p>
       <h2>Stored on this device only</h2>
       <ul>

@@ -202,8 +202,9 @@ export function NoUploadPage() {
         retention policy you did not write, and removing it is somebody else’s job.
       </p>
       <p>
-        Droply does not do the upload step. The two browsers negotiate a connection directly and the
-        bytes travel between them. There is no copy on a server because there is no server in the path.
+        Droply does not upload files to application storage. The browsers negotiate a WebRTC path:
+        payloads travel directly when possible, or as DTLS-encrypted packets through a configured TURN
+        relay. Droply does not keep a stored copy of the transfer.
       </p>
 
       <h2>What the server does, precisely</h2>
@@ -213,16 +214,19 @@ export function NoUploadPage() {
         signaling server. Once the direct connection is up, the server is not involved.
       </p>
       <p>
-        So the honest summary is: the server sees that two people are connecting, and nothing about
-        <em> what</em> they are connecting to send. Room codes, anonymous peer ids, connection metadata
-        and operational logs. It holds rooms in memory and forgets them.
+        The signaling service processes room codes, temporary peer identifiers, device names,
+        connection metadata and client network addresses. The application does not store transfer
+        payloads. Its operational logs avoid file, text, password, SDP and ICE-candidate contents, but
+        some abuse-control events include a client address and the hosting provider may retain request
+        metadata under its own policy.
       </p>
 
       <h2>Encryption without a password</h2>
       <p>
         WebRTC data channels are encrypted with DTLS automatically. That is the same kind of encryption
         a video call uses, negotiated between the two endpoints. It is not a claim on a website’s
-        honour — the operator cannot read it, because the key exchange happens between your two devices.
+        honour or real-world identity: a compromised endpoint or malicious room participant can still
+        access data made available to that browser.
       </p>
 
       <h2>Encryption with a password</h2>

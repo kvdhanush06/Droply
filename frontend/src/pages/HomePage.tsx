@@ -27,7 +27,7 @@ export function HomePage() {
   usePageMeta({
     title: 'Droply — Send Files Directly Between Devices',
     description:
-      'Move files, folders and text straight between your phone, tablet and computer over an encrypted connection. Nothing is uploaded, there are no accounts, and the server never sees your data.',
+      'Move files, folders and text between your devices over an encrypted WebRTC connection. Payloads are not uploaded to Droply storage; signaling and network metadata are still processed.',
     path: '/',
     structuredData: {
       '@context': 'https://schema.org',

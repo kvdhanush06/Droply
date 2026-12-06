@@ -218,8 +218,8 @@ export class RoomSession {
   }
 
   /**
-   * Sets (and persists) this device's display name. Connected peers are
-   * re-notified over their data channels; the server never sees the name.
+   * Sets (and persists) this device's display name. Room create/join includes
+   * the name in signaling; connected peers are also notified over DataChannels.
    */
   setDeviceName(rawName: string): boolean {
     const name = sanitizeDeviceName(rawName);

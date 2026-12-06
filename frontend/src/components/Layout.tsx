@@ -27,7 +27,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </main>
       <footer className="app-footer">
         <div className="container app-footer-inner">
-          <span>Files travel directly between your devices — nothing is uploaded to a server.</span>
+          <span>Files move between devices over WebRTC — Droply does not store transfer payloads.</span>
           <nav aria-label="Footer">
             <Link to="/about">About</Link>
             <Link to="/privacy">Privacy</Link>
