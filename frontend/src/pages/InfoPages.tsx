@@ -582,5 +582,5 @@ const PAGES = [
   { path: '/terms', title: 'Terms of use', priority: '0.3' },
 ];
 
-/** Kept in one place so docs/SEO.md and the sitemap cannot drift apart. */
+/** Public page metadata shared with the static sitemap. */
 export const PUBLIC_PAGES = PAGES;

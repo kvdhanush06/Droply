@@ -22,12 +22,12 @@
  *   npm run benchmark -- --sizes 10,100,500 --runs 3
  *   npm run benchmark -- --keep-open       (leave the server up to poke at)
  *
- * Sizes are megabytes. Results print as a table and are written to
+ * Sizes are megabytes. Results print to standard output as a table and JSON.
  */
 
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { argv, exit } from 'node:process';
@@ -155,6 +155,7 @@ async function runOnce(browser, sizeMb) {
     await pageA.getByLabel(/this device.s name/i).first().fill('Bench A');
     await pageA.getByRole('button', { name: /create a room/i }).click();
     await pageA.locator('#room-heading').waitFor({ timeout: 20_000 });
+    await pageA.waitForURL(/#invite=[A-Za-z0-9_-]{43}$/, { timeout: 20_000 });
 
     await pageB.goto(pageA.url());
     await pageB.getByLabel(/this device.s name/i).first().fill('Bench B');
@@ -267,8 +268,6 @@ console.table(
   })),
 );
 
-mkdirSync(path.join(ROOT, 'docs'), { recursive: true });
-writeFileSync(out, JSON.stringify({ base: BASE, date: new Date().toISOString(), summary, results }, null, 2));
-console.log(`Wrote ${path.relative(ROOT, out)}`);
+console.log(JSON.stringify({ base: BASE, date: new Date().toISOString(), summary, results }, null, 2));
 for (const dir of payloadFiles.values()) rmSync(path.dirname(dir), { recursive: true, force: true });
 if (flag('--keep-open')) console.log(`Server still running at ${BASE} — stop it yourself.`);
