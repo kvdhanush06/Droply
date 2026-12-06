@@ -142,7 +142,6 @@ function sendJson(
 export function createHttpServer(
   config: AppConfig,
   logger: Logger,
-  getStats: () => { rooms: number; connections: number },
 ): http.Server {
   const root = path.resolve(config.staticDir);
   /** Per-IP limiter for the ephemeral TURN credential endpoint. */
@@ -300,6 +299,9 @@ export function createHttpServer(
     await streamFile(filePath, stat, headOnly, res, cacheControl, acceptEncoding);
   }
 
+  return server;
+}
+
 async function streamFile(
   filePath: string,
   stat: fs.Stats,
@@ -341,7 +343,4 @@ async function streamFile(
     return;
   }
   await pipeline(fs.createReadStream(filePath), res);
-}
-
-  return server;
 }

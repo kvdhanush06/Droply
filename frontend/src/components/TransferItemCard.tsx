@@ -3,7 +3,7 @@ import type { TransferItem } from '../types';
 import { formatBytes, formatDuration, formatPercent, formatSpeed } from '../utils/format';
 import { useEffect, useState } from 'react';
 
-interface Props {
+interface TransferItemCardProps {
   item: TransferItem;
   stats: { bytesPerSecond: number; etaSeconds: number | null };
   onCancel: (transferId: string) => void;
@@ -86,10 +86,19 @@ function useTick(active: boolean): void {
   }, [active]);
 }
 
-export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onRetry, onDismiss, onMove }: Props) {
+export function TransferItemCard({
+  item,
+  stats,
+  onCancel,
+  onPause,
+  onResume,
+  onRetry,
+  onDismiss,
+  onMove,
+}: TransferItemCardProps) {
   useTick(item.status === 'active');
   const percent = formatPercent(item.bytesTransferred, item.size);
-  const isActive = item.status === 'active' || item.status === 'queued';
+  const canCancel = item.status === 'active' || item.status === 'queued';
   const isTerminal = item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled';
   const Icon = item.direction === 'outgoing' ? FileUp : FileDown;
   const peerLabel = item.peerName ?? 'the other device';
@@ -228,7 +237,7 @@ export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onR
             <Trash2 size={14} aria-hidden /> Remove
           </button>
         )}
-        {isActive && (
+        {canCancel && (
           <button
             type="button"
             className="btn btn-sm btn-danger"

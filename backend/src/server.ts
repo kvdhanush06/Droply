@@ -31,10 +31,7 @@ export function createDroplyServer(config: AppConfig, logger: Logger): DroplySer
   });
 
   const signaling = new SignalingServer({ config, rooms, logger, stats: counters });
-  const httpServer = createHttpServer(config, logger, () => ({
-    rooms: rooms.size,
-    connections: signaling.connectionCount,
-  }));
+  const httpServer = createHttpServer(config, logger);
 
   httpServer.on('upgrade', (req, socket, head) => {
     signaling.handleUpgrade(req, socket, head);

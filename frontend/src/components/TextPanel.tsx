@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Send, Copy, ClipboardPaste, Trash2 } from 'lucide-react';
 import type { ConversationEntry } from '../types';
 import { MAX_TEXT_LENGTH } from '../services/transfer/protocol';
-import { clipboardErrorMessage, readClipboardText } from '../services/clipboard/clipboard';
-import { copyTextToClipboard } from '../services/clipboard/clipboard';
+import { clipboardErrorMessage, copyTextToClipboard, readClipboardText } from '../services/clipboard/clipboard';
 import { HighlightedText } from './HighlightedText';
 import { useToast } from './Toast';
 
-interface Props {
+interface TextPanelProps {
   disabled: boolean;
   conversation: ConversationEntry[];
   onSend: (text: string) => boolean;
@@ -59,7 +58,7 @@ function ConversationList({
 }
 
 /** Text panel: a cross-device clipboard with content-aware rendering. */
-export function TextPanel({ disabled, conversation, onSend, onClear }: Props) {
+export function TextPanel({ disabled, conversation, onSend, onClear }: TextPanelProps) {
   const [draft, setDraft] = useState('');
   const { notify } = useToast();
 

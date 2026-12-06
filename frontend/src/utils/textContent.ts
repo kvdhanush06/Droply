@@ -131,14 +131,14 @@ function tokenizeCode(text: string): TextSegment[] {
       // Text right after a closing fence: leading newline belongs outside.
       if (chunk.startsWith('\n')) {
         segments.push({ kind: 'comment', text: '```' });
-        tokenizeWithUrls(chunk.slice(1), (part, segs) => {
-          for (const line of part.split('\n')) tokenizeCodeLine(line, segs);
+        tokenizeWithUrls(chunk.slice(1), (textPart, targetSegments) => {
+          for (const line of textPart.split('\n')) tokenizeCodeLine(line, targetSegments);
         });
         return;
       }
     }
-    tokenizeWithUrls(chunk, (part, segs) => {
-      for (const line of part.split('\n')) tokenizeCodeLine(line, segs);
+    tokenizeWithUrls(chunk, (textPart, targetSegments) => {
+      for (const line of textPart.split('\n')) tokenizeCodeLine(line, targetSegments);
     });
   });
   return segments;

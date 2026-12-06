@@ -57,42 +57,42 @@ export async function zipFilesWithProgress(
 ): Promise<Blob> {
   assertZipInput(files, names);
 
-  const chunks: Uint8Array[] = [];
-  let zipError: Error | null = null;
-  let finishZip!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    finishZip = resolve;
+  const outputChunks: Uint8Array[] = [];
+  let compressionError: Error | null = null;
+  let resolveZipFinished!: () => void;
+  const zipFinished = new Promise<void>((resolve) => {
+    resolveZipFinished = resolve;
   });
-  const zipper = new Zip((err, data, final) => {
-    if (err) {
-      zipError = new Error(err.message || 'Zip compression failed.');
-      finishZip();
+  const zipArchive = new Zip((error, data, isFinalChunk) => {
+    if (error) {
+      compressionError = new Error(error.message || 'Zip compression failed.');
+      resolveZipFinished();
       return;
     }
-    if (!zipError && data.length > 0) chunks.push(data);
-    if (final) finishZip();
+    if (!compressionError && data.length > 0) outputChunks.push(data);
+    if (isFinalChunk) resolveZipFinished();
   });
 
-  const used = new Set<string>();
+  const usedEntryNames = new Set<string>();
   for (const [index, file] of files.entries()) {
-    if (zipError) throw zipError;
-    const name = uniqueName(used, names[index]!);
-    const stream = level === 0 ? new ZipPassThrough(name) : new ZipDeflate(name, { level });
-    zipper.add(stream);
+    if (compressionError) throw compressionError;
+    const name = uniqueName(usedEntryNames, names[index]!);
+    const zipEntryStream = level === 0 ? new ZipPassThrough(name) : new ZipDeflate(name, { level });
+    zipArchive.add(zipEntryStream);
 
     for (let offset = 0; offset < file.size; offset += ZIP_SLICE_BYTES) {
       const bytes = new Uint8Array(await file.slice(offset, Math.min(offset + ZIP_SLICE_BYTES, file.size)).arrayBuffer());
-      stream.push(bytes, false);
+      zipEntryStream.push(bytes, false);
       // Release the slice and let timers/IO interleave between pushes.
       await yieldToEvent();
     }
-    stream.push(new Uint8Array(0), true);
+    zipEntryStream.push(new Uint8Array(0), true);
     onProgress?.(index + 1, files.length);
   }
-  if (zipError) throw zipError;
-  zipper.end();
-  await finished;
-  if (zipError) throw zipError;
+  if (compressionError) throw compressionError;
+  zipArchive.end();
+  await zipFinished;
+  if (compressionError) throw compressionError;
 
-  return new Blob(chunks as unknown as BlobPart[], { type: 'application/zip' });
+  return new Blob(outputChunks as unknown as BlobPart[], { type: 'application/zip' });
 }

@@ -173,7 +173,7 @@ function buildIceServers(
     }
     // Without static credentials the TURN entry is only surfaced through the
     // ephemeral-credential endpoint (needs TURN_SECRET); warn otherwise.
-    if ((!username || username.length === 0 || !credential || credential.length === 0)) {
+    if (!username || username.length === 0 || !credential || credential.length === 0) {
       warn('TURN_URLS is set without TURN_USERNAME/TURN_CREDENTIAL; TURN is only usable via the ephemeral-credential endpoint (TURN_SECRET).');
     }
   }
@@ -204,19 +204,19 @@ export function loadConfig(
       .join('\n');
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
-  const e = parsed.data;
+  const settings = parsed.data;
 
   // Some shells and toolchains export PORT=0 (or an empty PORT). Port 0 makes
   // the OS pick a random ephemeral port, which breaks the dev proxy and any
   // fixed-URL deployment, so treat it as "no preference" and use the default.
-  const port = e.PORT === 0 ? undefined : e.PORT;
-  if (e.PORT === 0) {
+  const port = settings.PORT === 0 ? undefined : settings.PORT;
+  if (settings.PORT === 0) {
     warn('PORT=0 is not a usable fixed port; falling back to the default 3000.');
   }
 
-  const nodeEnv: NodeEnv = e.NODE_ENV ?? 'development';
+  const nodeEnv: NodeEnv = settings.NODE_ENV ?? 'development';
   const allowedOrigins: string[] = [];
-  for (const origin of e.ALLOWED_ORIGINS) {
+  for (const origin of settings.ALLOWED_ORIGINS) {
     const check = httpUrl.safeParse(origin);
     if (!check.success) {
       throw new Error(`Environment variable ALLOWED_ORIGINS contains an invalid origin: "${origin}".`);
@@ -224,35 +224,35 @@ export function loadConfig(
     allowedOrigins.push(origin);
   }
 
-  const ice = buildIceServers(e.STUN_SERVERS, e.TURN_URLS, e.TURN_USERNAME, e.TURN_CREDENTIAL, warn);
+  const ice = buildIceServers(settings.STUN_SERVERS, settings.TURN_URLS, settings.TURN_USERNAME, settings.TURN_CREDENTIAL, warn);
 
   return {
     env: nodeEnv,
     port: port ?? 3000,
-    host: e.HOST?.trim() || '0.0.0.0',
+    host: settings.HOST?.trim() || '0.0.0.0',
     allowedOrigins,
     allowLocalhostOrigins: nodeEnv !== 'production',
-    roomTtlMs: (e.ROOM_TTL_SECONDS ?? 1800) * 1000,
-    roomSweepIntervalMs: e.ROOM_SWEEP_INTERVAL_MS ?? 15000,
-    maxRoomPeers: e.MAX_ROOM_PEERS ?? 4,
-    maxRooms: e.MAX_ROOMS ?? 10000,
-    maxConnections: e.MAX_CONNECTIONS ?? 500,
-    maxWsMessageBytes: e.MAX_WS_MESSAGE_BYTES ?? 64 * 1024,
-    maxMalformedMessages: e.MAX_MALFORMED_MESSAGES ?? 5,
-    heartbeatIntervalMs: e.HEARTBEAT_INTERVAL_MS ?? 30000,
-    ttlBroadcastIntervalMs: e.TTL_BROADCAST_INTERVAL_MS ?? 60_000,
+    roomTtlMs: (settings.ROOM_TTL_SECONDS ?? 1800) * 1000,
+    roomSweepIntervalMs: settings.ROOM_SWEEP_INTERVAL_MS ?? 15000,
+    maxRoomPeers: settings.MAX_ROOM_PEERS ?? 4,
+    maxRooms: settings.MAX_ROOMS ?? 10000,
+    maxConnections: settings.MAX_CONNECTIONS ?? 500,
+    maxWsMessageBytes: settings.MAX_WS_MESSAGE_BYTES ?? 64 * 1024,
+    maxMalformedMessages: settings.MAX_MALFORMED_MESSAGES ?? 5,
+    heartbeatIntervalMs: settings.HEARTBEAT_INTERVAL_MS ?? 30000,
+    ttlBroadcastIntervalMs: settings.TTL_BROADCAST_INTERVAL_MS ?? 60_000,
     rateLimits: {
-      connectionsPerMinute: e.RATE_LIMIT_CONNECTIONS_PER_MINUTE ?? 120,
-      roomCreatesPerMinute: e.RATE_LIMIT_ROOM_CREATES_PER_MINUTE ?? 30,
-      roomJoinsPerMinute: e.RATE_LIMIT_ROOM_JOINS_PER_MINUTE ?? 60,
-      messagesPerSecond: e.RATE_LIMIT_MESSAGES_PER_SECOND ?? 30,
+      connectionsPerMinute: settings.RATE_LIMIT_CONNECTIONS_PER_MINUTE ?? 120,
+      roomCreatesPerMinute: settings.RATE_LIMIT_ROOM_CREATES_PER_MINUTE ?? 30,
+      roomJoinsPerMinute: settings.RATE_LIMIT_ROOM_JOINS_PER_MINUTE ?? 60,
+      messagesPerSecond: settings.RATE_LIMIT_MESSAGES_PER_SECOND ?? 30,
     },
     iceServers: ice.iceServers,
     turnUrls: ice.turnUrls,
-    turnSecret: e.TURN_SECRET && e.TURN_SECRET.trim().length > 0 ? e.TURN_SECRET.trim() : null,
-    turnCredentialTtlSeconds: e.TURN_CREDENTIAL_TTL_SECONDS ?? 600,
-    hstsEnabled: boolSetting('ENABLE_HSTS', false).parse(e.ENABLE_HSTS),
-    staticDir: e.STATIC_DIR?.trim() || path.resolve(moduleDir, '../../frontend/dist'),
-    trustProxy: boolSetting('TRUST_PROXY', false).parse(e.TRUST_PROXY),
+    turnSecret: settings.TURN_SECRET && settings.TURN_SECRET.trim().length > 0 ? settings.TURN_SECRET.trim() : null,
+    turnCredentialTtlSeconds: settings.TURN_CREDENTIAL_TTL_SECONDS ?? 600,
+    hstsEnabled: boolSetting('ENABLE_HSTS', false).parse(settings.ENABLE_HSTS),
+    staticDir: settings.STATIC_DIR?.trim() || path.resolve(moduleDir, '../../frontend/dist'),
+    trustProxy: boolSetting('TRUST_PROXY', false).parse(settings.TRUST_PROXY),
   };
 }

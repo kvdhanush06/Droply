@@ -17,12 +17,12 @@ const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** Removes every code point in the classes above. */
 export function stripInvisible(input: string): string {
-  let out = '';
-  for (const ch of input) {
-    if (INVISIBLE.test(ch)) continue;
-    out += ch;
+  let cleanedText = '';
+  for (const character of input) {
+    if (INVISIBLE.test(character)) continue;
+    cleanedText += character;
   }
-  return out;
+  return cleanedText;
 }
 
 /**

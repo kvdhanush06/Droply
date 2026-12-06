@@ -6,13 +6,12 @@ import type { DeviceKind } from '../services/transfer/protocol';
  * each peer over the data channel; nothing enforces accuracy.
  */
 export function detectDeviceKind(userAgent: string = typeof navigator !== 'undefined' ? navigator.userAgent : ''): DeviceKind {
-  const ua = userAgent;
   // iPadOS 13+ masquerades as macOS but keeps reporting real touch points.
   const iPadLike =
-    /iPad/.test(ua) ||
-    (/Macintosh/.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
-  if (/iPhone|iPod|Android.*Mobile|Windows Phone|BlackBerry|Opera Mini/i.test(ua)) return 'phone';
-  if (iPadLike || /Android(?!.*Mobile)|Tablet|PlayBook|Silk/i.test(ua)) return 'tablet';
-  if (/Mobi|Android/i.test(ua)) return 'phone';
+    /iPad/.test(userAgent) ||
+    (/Macintosh/.test(userAgent) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
+  if (/iPhone|iPod|Android.*Mobile|Windows Phone|BlackBerry|Opera Mini/i.test(userAgent)) return 'phone';
+  if (iPadLike || /Android(?!.*Mobile)|Tablet|PlayBook|Silk/i.test(userAgent)) return 'tablet';
+  if (/Mobi|Android/i.test(userAgent)) return 'phone';
   return 'desktop';
 }

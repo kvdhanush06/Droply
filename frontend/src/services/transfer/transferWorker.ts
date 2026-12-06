@@ -43,12 +43,12 @@ export type WorkerResponse =
   | { kind: 'pbkdf2'; requestId: number; bits: Uint8Array }
   | { kind: 'error'; requestId: number; message: string };
 
-const ctx = self as unknown as {
+const workerScope = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
   postMessage: (message: WorkerResponse, transfer?: Transferable[]) => void;
 };
 
-ctx.onmessage = (event: MessageEvent<WorkerRequest>): void => {
+workerScope.onmessage = (event: MessageEvent<WorkerRequest>): void => {
   const request = event.data;
   void (async () => {
     const { requestId } = request;
@@ -59,22 +59,22 @@ ctx.onmessage = (event: MessageEvent<WorkerRequest>): void => {
           const end = Math.min(offset + length, file.size);
           if (offset < 0 || offset >= end) {
             // Nothing left to read: report an empty buffer, not an error.
-            ctx.postMessage({ kind: 'read', requestId, buffer: new ArrayBuffer(0), byteLength: 0 });
+            workerScope.postMessage({ kind: 'read', requestId, buffer: new ArrayBuffer(0), byteLength: 0 });
             return;
           }
           const buffer = await file.slice(offset, end).arrayBuffer();
           const response: WorkerResponse = { kind: 'read', requestId, buffer, byteLength: buffer.byteLength };
-          ctx.postMessage(response, [buffer]);
+          workerScope.postMessage(response, [buffer]);
           return;
         }
 
         case 'zip': {
           const blob = await zipFilesWithProgress(request.files, request.names, request.level, (done, total) => {
             const progress: WorkerResponse = { kind: 'zip-progress', requestId, done, total };
-            ctx.postMessage(progress);
+            workerScope.postMessage(progress);
           });
           const response: WorkerResponse = { kind: 'zip', requestId, blob };
-          ctx.postMessage(response);
+          workerScope.postMessage(response);
           return;
         }
 
@@ -86,7 +86,7 @@ ctx.onmessage = (event: MessageEvent<WorkerRequest>): void => {
             request.outputBytes,
           );
           const response: WorkerResponse = { kind: 'pbkdf2', requestId, bits };
-          ctx.postMessage(response, [bits.buffer]);
+          workerScope.postMessage(response, [bits.buffer]);
           return;
         }
       }
@@ -96,7 +96,7 @@ ctx.onmessage = (event: MessageEvent<WorkerRequest>): void => {
         requestId,
         message: err instanceof Error ? err.message : 'Worker task failed.',
       };
-      ctx.postMessage(response);
+      workerScope.postMessage(response);
     }
   })();
 };

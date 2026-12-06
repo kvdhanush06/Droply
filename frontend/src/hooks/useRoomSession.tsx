@@ -45,7 +45,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 }
 
 export function useRoomSession(): RoomContextValue {
-  const ctx = useContext(RoomContext);
-  if (!ctx) throw new Error('useRoomSession must be used inside <RoomProvider>');
-  return ctx;
+  const context = useContext(RoomContext);
+  if (!context) throw new Error('useRoomSession must be used inside <RoomProvider>');
+  return context;
 }

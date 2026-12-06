@@ -3,11 +3,21 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Check, X } from 'lucide-react';
 import { usePageMeta, type PageMeta } from '../hooks/usePageMeta';
 
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+interface StepProps {
+  stepNumber: number;
+  title: string;
+  children: ReactNode;
+}
+
+function Step({
+  stepNumber,
+  title,
+  children,
+}: StepProps) {
   return (
     <li className="how-step">
       <span className="how-step-number" aria-hidden>
-        {n}
+        {stepNumber}
       </span>
       <div>
         <h3>{title}</h3>
@@ -93,27 +103,27 @@ export function PhoneToComputerPage() {
 
       <h2>How to do it</h2>
       <ol className="how-steps">
-        <Step n={1} title="Open Droply on the computer and name the device">
+        <Step stepNumber={1} title="Open Droply on the computer and name the device">
           <p>
             Give the computer a name you will recognise — “Maya’s Laptop” rather than
             “DESKTOP-7K2Q1F”. It appears next to every transfer, so it is worth ten seconds.
           </p>
         </Step>
-        <Step n={2} title="Create a room and open it on the phone">
+        <Step stepNumber={2} title="Create a room and open it on the phone">
           <p>
             Press <strong>Create a room</strong>. You get a QR code and a link. Scan it with the phone’s
             camera, or send yourself the link and open it. The phone asks for its own device name, then
             joins.
           </p>
         </Step>
-        <Step n={3} title="Drop the files across">
+        <Step stepNumber={3} title="Drop the files across">
           <p>
             On the phone, pick the files from your gallery or file manager. On the computer, an offer
             appears — nothing arrives until you accept it, and you can accept all of them or pick
             individual ones.
           </p>
         </Step>
-        <Step n={4} title="Save them where you want">
+        <Step stepNumber={4} title="Save them where you want">
           <p>
             On Chromium browsers you can tick <strong>Save directly to disk</strong> before accepting, and
             the file is written as it downloads instead of being held in memory first. That is what makes

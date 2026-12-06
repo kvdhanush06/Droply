@@ -375,7 +375,7 @@ export class SignalingServer {
     }
   }
 
-  private onSignal(state: ClientState, message: { to: string; sdp?: string; candidate?: unknown }): void {
+  private onSignal(state: ClientState, message: Extract<ValidClientMessage, { kind: 'signal' }>): void {
     if (state.roomId === null || state.peerId === null) {
       this.send(state, { type: 'error', code: 'NOT_IN_ROOM', message: 'Join a room before exchanging signals.' });
       return;
