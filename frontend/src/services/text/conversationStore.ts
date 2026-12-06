@@ -15,15 +15,15 @@ const MAX_ID_LENGTH = 24;
 
 function isValidEntry(raw: unknown): raw is ConversationEntry {
   if (typeof raw !== 'object' || raw === null) return false;
-  const e = raw as Record<string, unknown>;
+  const entryData = raw as Record<string, unknown>;
   return (
-    (e.id === '' || (typeof e.id === 'string' && e.id.length <= MAX_ID_LENGTH)) &&
-    (e.direction === 'incoming' || e.direction === 'outgoing') &&
-    typeof e.text === 'string' &&
-    e.text.length > 0 &&
-    e.text.length <= MAX_TEXT_LENGTH &&
-    typeof e.receivedAt === 'number' &&
-    Number.isFinite(e.receivedAt)
+    (entryData.id === '' || (typeof entryData.id === 'string' && entryData.id.length <= MAX_ID_LENGTH)) &&
+    (entryData.direction === 'incoming' || entryData.direction === 'outgoing') &&
+    typeof entryData.text === 'string' &&
+    entryData.text.length > 0 &&
+    entryData.text.length <= MAX_TEXT_LENGTH &&
+    typeof entryData.receivedAt === 'number' &&
+    Number.isFinite(entryData.receivedAt)
   );
 }
 

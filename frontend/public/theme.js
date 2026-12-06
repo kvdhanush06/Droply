@@ -6,7 +6,7 @@
       stored === 'dark' ||
       (stored !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.classList.toggle('dark', dark);
-  } catch (e) {
+  } catch {
     // Storage unavailable — CSS follows the system theme.
   }
 })();

@@ -43,13 +43,13 @@ const ICONS: Record<ToastKind, ReactNode> = {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const nextId = useRef(1);
+  const nextToastId = useRef(1);
 
   const dismiss = useCallback((id: number) => {
-    setToasts((prev) => {
-      const found = prev.find((t) => t.id === id);
-      if (found) window.clearTimeout(found.timer);
-      return prev.filter((t) => t.id !== id);
+    setToasts((previousToasts) => {
+      const matchingToast = previousToasts.find((toast) => toast.id === id);
+      if (matchingToast) window.clearTimeout(matchingToast.timer);
+      return previousToasts.filter((toast) => toast.id !== id);
     });
   }, []);
 
@@ -60,43 +60,46 @@ export function ToastProvider({ children }: { children: ReactNode }) {
    */
   const pauseAll = useCallback(() => {
     const now = Date.now();
-    setToasts((prev) =>
-      prev.map((t) => {
-        window.clearTimeout(t.timer);
-        return { ...t, remaining: t.remaining - (now - t.startedAt) };
+    setToasts((previousToasts) =>
+      previousToasts.map((toast) => {
+        window.clearTimeout(toast.timer);
+        return { ...toast, remaining: toast.remaining - (now - toast.startedAt) };
       }),
     );
   }, []);
 
   const resumeAll = useCallback(() => {
-    setToasts((prev) =>
-      prev.map((t) => ({
-        ...t,
+    setToasts((previousToasts) =>
+      previousToasts.map((toast) => ({
+        ...toast,
         startedAt: Date.now(),
-        timer: window.setTimeout(() => dismiss(t.id), Math.max(600, t.remaining)),
+        timer: window.setTimeout(() => dismiss(toast.id), Math.max(600, toast.remaining)),
       })),
     );
   }, [dismiss]);
 
   const notify = useCallback(
     (kind: ToastKind, text: string) => {
-      const id = nextId.current++;
+      const id = nextToastId.current++;
       const remaining = DURATION_MS[kind];
       const timer = window.setTimeout(() => dismiss(id), remaining);
-      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, kind, text, timer, remaining, startedAt: Date.now() }]);
+      setToasts((previousToasts) => [
+        ...previousToasts.slice(-(MAX_TOASTS - 1)),
+        { id, kind, text, timer, remaining, startedAt: Date.now() },
+      ]);
     },
     [dismiss],
   );
 
   // Clear pending timers on unmount so no setState lands on a dead tree.
-  const mounted = useRef(toasts);
-  mounted.current = toasts;
-  useEffect(() => () => mounted.current.forEach((t) => window.clearTimeout(t.timer)), []);
+  const toastsRef = useRef(toasts);
+  toastsRef.current = toasts;
+  useEffect(() => () => toastsRef.current.forEach((toast) => window.clearTimeout(toast.timer)), []);
 
-  const api = useMemo(() => ({ notify }), [notify]);
+  const contextValue = useMemo(() => ({ notify }), [notify]);
 
   return (
-    <ToastContext.Provider value={api}>
+    <ToastContext.Provider value={contextValue}>
       {children}
       <div
         className="toast-region"

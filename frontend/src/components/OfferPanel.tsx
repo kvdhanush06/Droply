@@ -101,7 +101,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
                 <input
                   type="checkbox"
                   checked={diskByBatch.get(offer.batchId) === true}
-                  onChange={(e) => toggleDisk(offer.batchId, e.target.checked)}
+                  onChange={(event) => toggleDisk(offer.batchId, event.target.checked)}
                 />
                 Save directly to disk (keeps large files out of memory)
               </label>

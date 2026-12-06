@@ -72,11 +72,11 @@ export class RoomManager {
 
   generatePeerId(): string {
     const bytes = randomBytes(PEER_ID_LENGTH);
-    let id = '';
-    for (let i = 0; i < PEER_ID_LENGTH; i += 1) {
-      id += PEER_ID_ALPHABET[bytes[i]! % PEER_ID_ALPHABET.length];
+    let peerId = '';
+    for (let index = 0; index < PEER_ID_LENGTH; index += 1) {
+      peerId += PEER_ID_ALPHABET[bytes[index]! % PEER_ID_ALPHABET.length];
     }
-    return id;
+    return peerId;
   }
 
   createRoom(peerId: string, deviceName: string, invitationToken: string): Room | null {
@@ -84,25 +84,25 @@ export class RoomManager {
       this.logger.warn('room_limit_reached', { rooms: this.rooms.size });
       return null;
     }
-    let id = generateRoomId();
+    let roomId = generateRoomId();
     // Astronomically unlikely, but never hand out a duplicate.
-    for (let attempts = 0; attempts < 8 && this.rooms.has(id); attempts += 1) {
-      id = generateRoomId();
+    for (let attempts = 0; attempts < 8 && this.rooms.has(roomId); attempts += 1) {
+      roomId = generateRoomId();
     }
-    if (this.rooms.has(id)) return null;
+    if (this.rooms.has(roomId)) return null;
 
     const now = this.now();
     const room: Room = {
-      id,
+      id: roomId,
       createdAt: now,
       lastActivityAt: now,
       expiresAt: now + this.ttlMs,
       peers: new Map([[peerId, deviceName]]),
       invitationTokenHash: createHash('sha256').update(invitationToken).digest(),
     };
-    this.rooms.set(id, room);
+    this.rooms.set(roomId, room);
     if (this.stats) this.stats.roomsCreated += 1;
-    this.logger.info('room_created', { room: id });
+    this.logger.info('room_created', { room: roomId });
     return room;
   }
 

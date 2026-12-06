@@ -22,17 +22,17 @@ const FOCUSABLE =
  */
 export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialogProps) {
   const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const opener = useRef<Element | null>(null);
+  const openerElement = useRef<Element | null>(null);
 
   useEffect(() => {
-    opener.current = document.activeElement;
+    openerElement.current = document.activeElement;
     inputRef.current?.focus();
 
-    const onKey = (event: KeyboardEvent) => {
+    const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onCancel();
@@ -53,21 +53,21 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
       }
     };
 
-    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      document.removeEventListener('keydown', onKey, true);
-      (opener.current as HTMLElement | null)?.focus?.();
+      document.removeEventListener('keydown', handleKeyDown, true);
+      (openerElement.current as HTMLElement | null)?.focus?.();
     };
   }, [onCancel]);
 
-  const submit = (event: FormEvent) => {
+  const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const value = password.trim();
     if (!value) {
       setError('Enter a password.');
       return;
     }
-    if (value !== confirm) {
+    if (value !== confirmation) {
       setError('The two passwords do not match.');
       return;
     }
@@ -97,7 +97,7 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
           The receiving device must enter the same password to unlock {fileCount === 1 ? 'the file' : `the ${fileCount} files`}.
           The password never leaves your devices.
         </p>
-        <form onSubmit={submit} className="password-form">
+        <form onSubmit={handleSubmit} className="password-form">
           <label className="label" htmlFor="transfer-password">
             Password
           </label>
@@ -108,8 +108,8 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
             className="input"
             autoComplete="new-password"
             value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
+            onChange={(event) => {
+              setPassword(event.target.value);
               if (error) setError(null);
             }}
           />
@@ -121,9 +121,9 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
             type="password"
             className="input"
             autoComplete="new-password"
-            value={confirm}
-            onChange={(e) => {
-              setConfirm(e.target.value);
+            value={confirmation}
+            onChange={(event) => {
+              setConfirmation(event.target.value);
               if (error) setError(null);
             }}
           />
@@ -136,7 +136,7 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
             <button type="button" className="btn btn-outline" onClick={onCancel}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={!password.trim() || !confirm}>
+            <button type="submit" className="btn btn-primary" disabled={!password.trim() || !confirmation}>
               Protect &amp; send
             </button>
           </div>

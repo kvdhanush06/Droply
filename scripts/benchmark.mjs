@@ -220,17 +220,17 @@ function summarise(rows) {
     bySize.get(row.sizeMb).push(row);
   }
   return [...bySize.entries()].map(([sizeMb, runs]) => {
-    const times = runs.map((r) => r.elapsedMs).sort((a, b) => a - b);
-    const speeds = runs.map((r) => r.throughputMbps);
-    const heaps = runs.map((r) => r.jsHeapGrowthMb);
-    const median = times[Math.floor(times.length / 2)];
+    const elapsedTimes = runs.map((run) => run.elapsedMs).sort((left, right) => left - right);
+    const transferSpeeds = runs.map((run) => run.throughputMbps);
+    const heapGrowthValues = runs.map((run) => run.jsHeapGrowthMb);
+    const medianTime = elapsedTimes[Math.floor(elapsedTimes.length / 2)];
     return {
       sizeMb,
       runs: runs.length,
-      medianMs: median,
-      minMbit: Math.min(...speeds),
-      maxMbit: Math.max(...speeds),
-      medianJsHeapMb: heaps.sort((a, b) => a - b)[Math.floor(heaps.length / 2)],
+      medianMs: medianTime,
+      minMbit: Math.min(...transferSpeeds),
+      maxMbit: Math.max(...transferSpeeds),
+      medianJsHeapMb: heapGrowthValues.sort((left, right) => left - right)[Math.floor(heapGrowthValues.length / 2)],
       receivedMb: runs[0].receivedMb,
     };
   });

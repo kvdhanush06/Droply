@@ -3,11 +3,11 @@ import type { ConnectionDiagnostics, PeerInfo } from '../types';
 import { shortPeerId } from '../utils/format';
 import type { RoomSession } from '../services/room/roomSession';
 
-function describe(d: ConnectionDiagnostics): string {
-  const parts = [d.connectionState, `ICE ${d.iceConnectionState}`];
-  if (d.dtlsState) parts.push(`DTLS ${d.dtlsState}`);
-  if (d.candidatePair) {
-    const pair = d.candidatePair;
+function describeConnectionDiagnostics(diagnostics: ConnectionDiagnostics): string {
+  const parts = [diagnostics.connectionState, `ICE ${diagnostics.iceConnectionState}`];
+  if (diagnostics.dtlsState) parts.push(`DTLS ${diagnostics.dtlsState}`);
+  if (diagnostics.candidatePair) {
+    const pair = diagnostics.candidatePair;
     if (pair.kind === 'relay') {
       parts.push('via TURN relay');
     } else if (pair.kind === 'direct') {
@@ -30,19 +30,19 @@ export function ConnectionDiagnosticsPanel({
   session: RoomSession;
   peers: PeerInfo[];
 }) {
-  const peerIds = peers.map((p) => p.peerId).join(',');
-  const [rows, setRows] = useState<Record<string, ConnectionDiagnostics>>({});
+  const peerIds = peers.map((peer) => peer.peerId).join(',');
+  const [diagnosticsByPeerId, setDiagnosticsByPeerId] = useState<Record<string, ConnectionDiagnostics>>({});
 
   useEffect(() => {
     let alive = true;
     const refresh = async (): Promise<void> => {
       const ids = peerIds.length === 0 ? [] : peerIds.split(',');
-      const next: Record<string, ConnectionDiagnostics> = {};
+      const nextDiagnostics: Record<string, ConnectionDiagnostics> = {};
       for (const peerId of ids) {
-        const diag = await session.getDiagnostics(peerId);
-        if (diag) next[peerId] = diag;
+        const peerDiagnostics = await session.getDiagnostics(peerId);
+        if (peerDiagnostics) nextDiagnostics[peerId] = peerDiagnostics;
       }
-      if (alive) setRows(next);
+      if (alive) setDiagnosticsByPeerId(nextDiagnostics);
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 3000);
@@ -62,7 +62,9 @@ export function ConnectionDiagnosticsPanel({
         <li key={peer.peerId}>
           <strong>{peer.name ?? `Device ${shortPeerId(peer.peerId)}`}</strong>{' '}
           <span className="hint">
-            {rows[peer.peerId] ? describe(rows[peer.peerId]!) : 'collecting…'}
+            {diagnosticsByPeerId[peer.peerId]
+              ? describeConnectionDiagnostics(diagnosticsByPeerId[peer.peerId]!)
+              : 'collecting…'}
           </span>
         </li>
       ))}

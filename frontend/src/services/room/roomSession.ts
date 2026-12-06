@@ -623,11 +623,11 @@ export class RoomSession {
     if (s.status === 'error' || s.status === 'expired' || s.status === 'connecting' || s.status === 'reconnecting') return;
     if (s.roomId === null) return;
     const bundles = [...this.peers.values()];
-    if (bundles.some((p) => p.connection.isChannelOpen())) {
+    if (bundles.some((bundle) => bundle.connection.isChannelOpen())) {
       if (s.status !== 'ready') this.setSnapshot({ status: 'ready' });
       return;
     }
-    if (bundles.some((p) => p.state === 'new' || p.state === 'connecting' || p.state === 'reconnecting')) {
+    if (bundles.some((bundle) => bundle.state === 'new' || bundle.state === 'connecting' || bundle.state === 'reconnecting')) {
       if (s.status !== 'connecting-peers') this.setSnapshot({ status: 'connecting-peers' });
       return;
     }
@@ -756,7 +756,7 @@ export class RoomSession {
    * transfer that happened to share the same id.
    */
   private engineFor(transferId: string): TransferEngine | null {
-    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     return item ? this.peers.get(item.peerId)?.engine ?? null : null;
   }
 
@@ -803,7 +803,7 @@ export class RoomSession {
    */
   moveQueuedTransfer(transferId: string, direction: 'up' | 'down'): boolean {
     const transfers = this.snapshot.transfers;
-    const index = transfers.findIndex((t) => t.transferId === transferId);
+    const index = transfers.findIndex((transfer) => transfer.transferId === transferId);
     if (index < 0 || !transfers[index]?.queuedForStream) return false;
     const step = direction === 'up' ? -1 : 1;
     let target = -1;
@@ -829,7 +829,7 @@ export class RoomSession {
    * the peer is gone).
    */
   retryTransfer(transferId: string): boolean {
-    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     if (!item || item.direction !== 'outgoing' || item.status !== 'failed') return false;
     const bundle = this.peers.get(item.peerId);
     if (!bundle) return false;
@@ -842,24 +842,24 @@ export class RoomSession {
    * and the engine's per-transfer bookkeeping.
    */
   dismissTransfer(transferId: string): void {
-    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     if (!item || !isTerminalStatus(item.status)) return;
     if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
     this.peers.get(item.peerId)?.engine.forgetTransfer(transferId);
-    this.setSnapshot({ transfers: this.snapshot.transfers.filter((t) => t.transferId !== transferId) });
+    this.setSnapshot({ transfers: this.snapshot.transfers.filter((transfer) => transfer.transferId !== transferId) });
   }
 
   /** Revokes the object URL of a completed incoming transfer. */
   revokeDownloadUrl(transferId: string): void {
-    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     if (item?.downloadUrl) {
       URL.revokeObjectURL(item.downloadUrl);
-      this.updateTransfer(transferId, (t) => ({ ...t, downloadUrl: null }));
+      this.updateTransfer(transferId, (transfer) => ({ ...transfer, downloadUrl: null }));
     }
   }
 
   statsFor(transferId: string): { bytesPerSecond: number; etaSeconds: number | null } {
-    const item = this.snapshot.transfers.find((t) => t.transferId === transferId);
+    const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     const bundle = item ? this.peers.get(item.peerId) : undefined;
     if (!item || !bundle) return { bytesPerSecond: 0, etaSeconds: null };
     return bundle.engine.statsFor(item.transferId, item.bytesTransferred, item.size);
@@ -1053,16 +1053,17 @@ export class RoomSession {
 
   private onTransferUpdate(peerId: string, item: TransferItem): void {
     const withPeer: TransferItem = { ...item, peerId, peerName: this.peers.get(peerId)?.peerName ?? item.peerName };
-    const existing = this.snapshot.transfers.findIndex((t) => t.transferId === withPeer.transferId);
+    const existing = this.snapshot.transfers.findIndex((transfer) => transfer.transferId === withPeer.transferId);
     const previous = existing >= 0 ? this.snapshot.transfers[existing] : undefined;
     let transfers: TransferItem[];
     if (existing >= 0) {
-      transfers = this.snapshot.transfers.map((t, i) => (i === existing ? withPeer : t));
+      transfers = this.snapshot.transfers.map((transfer, index) => (index === existing ? withPeer : transfer));
     } else {
       transfers = [...this.snapshot.transfers, withPeer];
       if (transfers.length > MAX_TRANSFERS_IN_STATE) {
         const removable = transfers.findIndex(
-          (t) => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled',
+          (transfer) =>
+            transfer.status === 'completed' || transfer.status === 'failed' || transfer.status === 'cancelled',
         );
         if (removable >= 0) {
           const dropped = transfers[removable];
@@ -1105,7 +1106,9 @@ export class RoomSession {
   }
 
   private updateTransfer(transferId: string, mutate: (item: TransferItem) => TransferItem): void {
-    const transfers = this.snapshot.transfers.map((t) => (t.transferId === transferId ? mutate(t) : t));
+    const transfers = this.snapshot.transfers.map((transfer) =>
+      transfer.transferId === transferId ? mutate(transfer) : transfer,
+    );
     this.setSnapshot({ transfers });
   }
 

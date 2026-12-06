@@ -12,7 +12,7 @@ export function RoomCountdown({ expiresAt }: { expiresAt: number | null }) {
   if (expiresAt === null || remaining === null) return null;
 
   const totalSeconds = Math.floor(remaining / 1000);
-  const label =
+  const countdownLabel =
     totalSeconds > 90
       ? `${Math.floor(totalSeconds / 60)} min`
       : totalSeconds > 0
@@ -29,7 +29,7 @@ export function RoomCountdown({ expiresAt }: { expiresAt: number | null }) {
       title="The timer resets whenever the room is used."
     >
       <Timer size={13} aria-hidden />
-      Room expires in {label}
+      Room expires in {countdownLabel}
       <span aria-hidden>·</span>
       <span className="visually-hidden">the timer resets whenever the room is used.</span>
       <span aria-hidden>extends with activity</span>

@@ -47,7 +47,7 @@ export function PasswordPrompt({ prompts, onSubmit, onCancel }: PasswordPromptPr
             className="input"
             autoComplete="off"
             value={values[prompt.batchId] ?? ''}
-            onChange={(e) => setValues((prev) => ({ ...prev, [prompt.batchId]: e.target.value }))}
+            onChange={(event) => setValues((previousValues) => ({ ...previousValues, [prompt.batchId]: event.target.value }))}
             autoFocus
           />
           <div className="share-row" style={{ justifyContent: 'flex-start' }}>

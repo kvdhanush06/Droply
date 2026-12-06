@@ -201,19 +201,19 @@ function ico(entries) {
   let offset = 6 + entries.length * 16;
   const dir = [];
   for (const { size, data } of entries) {
-    const e = Buffer.alloc(16);
-    e[0] = size >= 256 ? 0 : size;
-    e[1] = size >= 256 ? 0 : size;
-    e[2] = 0; // palette
-    e[3] = 0; // reserved
-    e.writeUInt16LE(1, 4); // colour planes
-    e.writeUInt16LE(32, 6); // bits per pixel
-    e.writeUInt32LE(data.length, 8);
-    e.writeUInt32LE(offset, 12);
+    const directoryEntry = Buffer.alloc(16);
+    directoryEntry[0] = size >= 256 ? 0 : size;
+    directoryEntry[1] = size >= 256 ? 0 : size;
+    directoryEntry[2] = 0; // palette
+    directoryEntry[3] = 0; // reserved
+    directoryEntry.writeUInt16LE(1, 4); // colour planes
+    directoryEntry.writeUInt16LE(32, 6); // bits per pixel
+    directoryEntry.writeUInt32LE(data.length, 8);
+    directoryEntry.writeUInt32LE(offset, 12);
     offset += data.length;
-    dir.push(e);
+    dir.push(directoryEntry);
   }
-  return Buffer.concat([header, ...dir, ...entries.map((e) => e.data)]);
+  return Buffer.concat([header, ...dir, ...entries.map((entry) => entry.data)]);
 }
 
 const jobs = [
@@ -236,7 +236,8 @@ for (const job of jobs) {
 
 const icoSizes = [16, 32, 48];
 const icoData = icoSizes.map((size) => ({ size, data: png(size, render(size)) }));
-writeFileSync(path.join(OUT, 'favicon.ico'), icoData.reduce((n, e) => n + e.data.length, 0) && ico(icoData));
-written.push(['favicon.ico', icoData.reduce((n, e) => n + e.data.length, 0)]);
+const faviconBytes = icoData.reduce((totalBytes, entry) => totalBytes + entry.data.length, 0);
+writeFileSync(path.join(OUT, 'favicon.ico'), faviconBytes && ico(icoData));
+written.push(['favicon.ico', faviconBytes]);
 
 for (const [file, bytes] of written) console.log(`${file.padEnd(26)} ${(bytes / 1024).toFixed(1)} KiB`);

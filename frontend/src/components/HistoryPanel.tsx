@@ -18,7 +18,6 @@ const STATUS_LABEL: Record<HistoryEntry['status'], string> = {
   cancelled: 'Cancelled',
 };
 
-/** True when the browser can reopen a sent file without re-picking it. */
 const CAN_REPEAT_FROM_HANDLE = canRepeatFromHandle();
 
 function statusClass(status: HistoryEntry['status']): string {
@@ -32,7 +31,7 @@ function statusClass(status: HistoryEntry['status']): string {
   }
 }
 
-function formatTime(timestamp: number): string {
+function formatAbsoluteTime(timestamp: number): string {
   try {
     return new Date(timestamp).toLocaleString(undefined, {
       dateStyle: 'medium',
@@ -78,7 +77,7 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
     return () => window.removeEventListener(HISTORY_CHANGED_EVENT, refresh);
   }, [refresh]);
 
-  const visible = useMemo(
+  const visibleEntries = useMemo(
     () => (filter === 'all' ? entries : entries.filter((entry) => entry.direction === filter)),
     [entries, filter],
   );
@@ -144,11 +143,11 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
         ))}
       </div>
       <ul className="history-list">
-        {visible.map((entry) => {
+        {visibleEntries.map((entry) => {
           const Icon = entry.direction === 'sent' ? FileUp : FileDown;
-          const from = entry.senderName ?? 'Unknown device';
-          const to = entry.receiverName ?? 'Unknown device';
-          const absolute = formatTime(entry.finishedAt);
+          const senderName = entry.senderName ?? 'Unknown device';
+          const receiverName = entry.receiverName ?? 'Unknown device';
+          const absoluteTime = formatAbsoluteTime(entry.finishedAt);
           return (
             <li key={entry.id} className="history-item">
               <div className="transfer-icon" aria-hidden>
@@ -164,15 +163,15 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
                     {formatBytes(entry.bytesTransferred)} of {formatBytes(entry.size)}
                   </span>
                   <span>
-                    {from} → {to}
+                    {senderName} → {receiverName}
                   </span>
-                  <span title={absolute}>
+                  <span title={absoluteTime}>
                     <time dateTime={new Date(entry.finishedAt).toISOString()}>
                       {formatRelativeTime(entry.finishedAt)}
                     </time>
                     {/* The relative label above is fine for a quick scan, but
                         "5 min ago" stops meaning anything the next day. */}
-                    <span className="visually-hidden">, {absolute}</span>
+                    <span className="visually-hidden">, {absoluteTime}</span>
                   </span>
                   <span className={statusClass(entry.status)}>{STATUS_LABEL[entry.status]}</span>
                   {entry.secure && (
@@ -218,7 +217,7 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
             </li>
           );
         })}
-        {visible.length === 0 && <li className="hint">No transfers match this filter.</li>}
+        {visibleEntries.length === 0 && <li className="hint">No transfers match this filter.</li>}
       </ul>
     </section>
   );

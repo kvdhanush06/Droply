@@ -56,8 +56,8 @@ function NameConflictForm({ currentName, onSave }: { currentName: string; onSave
         autoComplete="off"
         spellCheck={false}
         autoFocus
-        onChange={(e) => {
-          setDraft(e.target.value);
+        onChange={(event) => {
+          setDraft(event.target.value);
           if (error) setError(null);
         }}
       />
@@ -181,8 +181,8 @@ function DeviceNameGate({ onSave }: { onSave: (name: string) => void }) {
           autoComplete="off"
           spellCheck={false}
           autoFocus
-          onChange={(e) => {
-            setDraft(e.target.value);
+          onChange={(event) => {
+            setDraft(event.target.value);
             if (error) setError(null);
           }}
         />
@@ -241,11 +241,15 @@ export function RoomPage() {
   /** Batches whose password is being verified right now (receiver side). */
   const [verifyingBatches, setVerifyingBatches] = useState<string[]>([]);
 
-  const anyActiveOutgoing = snapshot.transfers.some((t) => t.direction === 'outgoing' && t.status === 'active');
-  const anyPausedOutgoing = snapshot.transfers.some(
-    (t) => t.direction === 'outgoing' && t.status === 'queued' && t.paused,
+  const hasActiveOutgoingTransfers = snapshot.transfers.some(
+    (transfer) => transfer.direction === 'outgoing' && transfer.status === 'active',
   );
-  const anyNonTerminal = snapshot.transfers.some((t) => t.status === 'active' || t.status === 'queued');
+  const hasPausedOutgoingTransfers = snapshot.transfers.some(
+    (transfer) => transfer.direction === 'outgoing' && transfer.status === 'queued' && transfer.paused,
+  );
+  const hasPendingTransfers = snapshot.transfers.some(
+    (transfer) => transfer.status === 'active' || transfer.status === 'queued',
+  );
 
   // A room URL never auto-joins: the interstitial below confirms the room and
   // the device name first, so a name conflict surfaces the moment the user
@@ -257,15 +261,15 @@ export function RoomPage() {
 
   // Notify on completed / failed transfers (once per transfer).
   useEffect(() => {
-    for (const t of snapshot.transfers) {
-      const key = `${t.transferId}:${t.status}`;
+    for (const transfer of snapshot.transfers) {
+      const key = `${transfer.transferId}:${transfer.status}`;
       if (notifiedTransfers.current.has(key)) continue;
-      if (t.status === 'completed' && t.direction === 'incoming') {
+      if (transfer.status === 'completed' && transfer.direction === 'incoming') {
         notifiedTransfers.current.add(key);
-        notify('success', `Received “${t.name}”.`);
-      } else if (t.status === 'failed') {
+        notify('success', `Received “${transfer.name}”.`);
+      } else if (transfer.status === 'failed') {
         notifiedTransfers.current.add(key);
-        notify('error', `Transfer of “${t.name}” failed.`);
+        notify('error', `Transfer of “${transfer.name}” failed.`);
       }
     }
   }, [snapshot.transfers, notify]);
@@ -282,7 +286,7 @@ export function RoomPage() {
   // unlocked batch arrives, when the prompt re-opens (wrong password), or —
   // as a bounded safety net for races like a sender withdrawal — after 45s.
   const verifyingSince = useRef(new Map<string, number>());
-  const incomingCount = snapshot.transfers.filter((t) => t.direction === 'incoming').length;
+  const incomingCount = snapshot.transfers.filter((transfer) => transfer.direction === 'incoming').length;
   const incomingCountRef = useRef(incomingCount);
   useEffect(() => {
     const grew = incomingCount > incomingCountRef.current;
@@ -664,7 +668,7 @@ export function RoomPage() {
                 id="send-target"
                 className="input select-sm"
                 value={sendTarget ?? ''}
-                onChange={(e) => setSendTarget(e.target.value === '' ? null : e.target.value)}
+                onChange={(event) => setSendTarget(event.target.value === '' ? null : event.target.value)}
               >
                 <option value="">All devices</option>
                 {snapshot.peers
@@ -693,7 +697,7 @@ export function RoomPage() {
                   Transfers{' '}
                   <span className="hint" style={{ fontWeight: 400 }}>
                     ·{' '}
-                    {snapshot.transfers.filter((t) => t.status === 'completed').length} of{' '}
+                    {snapshot.transfers.filter((transfer) => transfer.status === 'completed').length} of{' '}
                     {snapshot.transfers.length} complete
                   </span>
                 </h2>
@@ -705,19 +709,19 @@ export function RoomPage() {
                     id="concurrency-select"
                     className="input select-sm"
                     value={concurrency}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      setConcurrency(next);
-                      session.setConcurrentTransfers(next);
+                    onChange={(event) => {
+                      const nextConcurrency = Number(event.target.value);
+                      setConcurrency(nextConcurrency);
+                      session.setConcurrentTransfers(nextConcurrency);
                     }}
                   >
-                    {Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, i) => i + 1).map((n) => (
-                      <option key={n} value={n}>
-                        {n}
+                    {Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, index) => index + 1).map((concurrencyLimit) => (
+                      <option key={concurrencyLimit} value={concurrencyLimit}>
+                        {concurrencyLimit}
                       </option>
                     ))}
                   </select>
-                  {anyActiveOutgoing && (
+                  {hasActiveOutgoingTransfers && (
                     <button
                       type="button"
                       className="btn btn-sm btn-outline"
@@ -726,7 +730,7 @@ export function RoomPage() {
                       <Pause size={14} aria-hidden /> Pause all
                     </button>
                   )}
-                  {anyPausedOutgoing && (
+                  {hasPausedOutgoingTransfers && (
                     <button
                       type="button"
                       className="btn btn-sm btn-outline"
@@ -735,7 +739,7 @@ export function RoomPage() {
                       <Play size={14} aria-hidden /> Resume all
                     </button>
                   )}
-                  {anyNonTerminal && (
+                  {hasPendingTransfers && (
                     <button
                       type="button"
                       className="btn btn-sm btn-danger"

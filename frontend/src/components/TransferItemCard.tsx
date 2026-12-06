@@ -81,7 +81,7 @@ function useTick(active: boolean): void {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;
-    const timer = window.setInterval(() => setTick((t) => t + 1), 500);
+    const timer = window.setInterval(() => setTick((tickCount) => tickCount + 1), 500);
     return () => window.clearInterval(timer);
   }, [active]);
 }

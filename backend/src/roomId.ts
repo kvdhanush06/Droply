@@ -9,12 +9,12 @@ import { randomInt } from 'node:crypto';
 export const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_ID_LENGTH = 8;
 
-export function generateRoomId(rand: (max: number) => number = (max) => randomInt(0, max)): string {
-  let raw = '';
-  for (let i = 0; i < ROOM_ID_LENGTH; i += 1) {
-    raw += ROOM_ID_ALPHABET[rand(ROOM_ID_ALPHABET.length)];
+export function generateRoomId(randomIndex: (max: number) => number = (max) => randomInt(0, max)): string {
+  let roomCode = '';
+  for (let index = 0; index < ROOM_ID_LENGTH; index += 1) {
+    roomCode += ROOM_ID_ALPHABET[randomIndex(ROOM_ID_ALPHABET.length)];
   }
-  return formatRoomId(raw);
+  return formatRoomId(roomCode);
 }
 
 export function formatRoomId(raw: string): string {
@@ -23,10 +23,10 @@ export function formatRoomId(raw: string): string {
 
 export function normalizeRoomId(input: unknown): string | null {
   if (typeof input !== 'string') return null;
-  const cleaned = input.trim().toUpperCase().replace(/[-\s]/g, '');
-  if (cleaned.length !== ROOM_ID_LENGTH) return null;
-  for (const ch of cleaned) {
-    if (!ROOM_ID_ALPHABET.includes(ch)) return null;
+  const normalizedCode = input.trim().toUpperCase().replace(/[-\s]/g, '');
+  if (normalizedCode.length !== ROOM_ID_LENGTH) return null;
+  for (const character of normalizedCode) {
+    if (!ROOM_ID_ALPHABET.includes(character)) return null;
   }
-  return formatRoomId(cleaned);
+  return formatRoomId(normalizedCode);
 }

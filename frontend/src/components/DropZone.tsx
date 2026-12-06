@@ -207,7 +207,7 @@ export function DropZone({
       onClick={openPicker}
       onKeyDown={onKeyDown}
       onDragEnter={onDragEnter}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(event) => event.preventDefault()}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
@@ -218,7 +218,7 @@ export function DropZone({
           ? 'Waiting for another device to connect…'
           : 'or click to choose files, paste from the clipboard, or press Enter — everything travels straight to the connected device'}
       </p>
-      <div className="dropzone-actions" onClick={(e) => e.stopPropagation()}>
+      <div className="dropzone-actions" onClick={(event) => event.stopPropagation()}>
         <button type="button" className="btn btn-sm btn-outline" disabled={disabled} onClick={openPicker}>
           <FileUp size={14} aria-hidden /> Choose files
         </button>
@@ -226,12 +226,12 @@ export function DropZone({
           <FolderPlus size={14} aria-hidden /> Choose folder
         </button>
       </div>
-      <div className="dropzone-toggles" onClick={(e) => e.stopPropagation()}>
+      <div className="dropzone-toggles" onClick={(event) => event.stopPropagation()}>
         <label className="dropzone-toggle">
           <input
             type="checkbox"
             checked={zipEnabled}
-            onChange={(e) => onToggleZip?.(e.target.checked)}
+            onChange={(event) => onToggleZip?.(event.target.checked)}
             disabled={disabled}
           />
           Zip before sending
@@ -241,7 +241,7 @@ export function DropZone({
             <input
               type="checkbox"
               checked={passwordEnabled}
-              onChange={(e) => onTogglePassword?.(e.target.checked)}
+              onChange={(event) => onTogglePassword?.(event.target.checked)}
               disabled={disabled}
             />
             Password-protect

@@ -1,5 +1,3 @@
-/** Formatting helpers for sizes, durations and identifiers. */
-
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 export function formatBytes(bytes: number, decimals = 1): string {

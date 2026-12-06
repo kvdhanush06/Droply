@@ -90,46 +90,49 @@ export class PeerConnection {
     let dtlsState: string | null = null;
     const candidates = new Map<string, Record<string, unknown>>();
     stats.forEach((report) => {
-      const r = report as unknown as Record<string, unknown>;
-      if (r.type === 'transport') {
-        dtlsState = (r.dtlsState as string | undefined) ?? dtlsState;
+      const statsReport = report as unknown as Record<string, unknown>;
+      if (statsReport.type === 'transport') {
+        dtlsState = (statsReport.dtlsState as string | undefined) ?? dtlsState;
         return;
       }
-      if (r.type === 'local-candidate' || r.type === 'remote-candidate') {
-        candidates.set(String(r.id), r);
+      if (statsReport.type === 'local-candidate' || statsReport.type === 'remote-candidate') {
+        candidates.set(String(statsReport.id), statsReport);
         return;
       }
-      if (r.type !== 'candidate-pair') return;
-      const isSucceeded = r.state === 'succeeded';
-      const isSelected = r.selected === true || r.nominated === true;
-      if (isSucceeded && isSelected) selectedPair = r;
+      if (statsReport.type !== 'candidate-pair') return;
+      const isSucceeded = statsReport.state === 'succeeded';
+      const isSelected = statsReport.selected === true || statsReport.nominated === true;
+      if (isSucceeded && isSelected) selectedPair = statsReport;
     });
     if (dtlsState !== null) base.dtlsState = dtlsState;
     if (!selectedPair) {
       stats.forEach((report) => {
-        const r = report as unknown as Record<string, unknown>;
-        if (r.type === 'candidate-pair' && r.state === 'succeeded') selectedPair = r;
+        const statsReport = report as unknown as Record<string, unknown>;
+        if (statsReport.type === 'candidate-pair' && statsReport.state === 'succeeded') {
+          selectedPair = statsReport;
+        }
       });
     }
     if (!selectedPair) return base;
-    const pair = selectedPair as Record<string, unknown>;
-    const local = candidates.get(String(pair.localCandidateId)) ?? null;
-    const remote = candidates.get(String(pair.remoteCandidateId)) ?? null;
+    const candidatePair = selectedPair as Record<string, unknown>;
+    const local = candidates.get(String(candidatePair.localCandidateId)) ?? null;
+    const remote = candidates.get(String(candidatePair.remoteCandidateId)) ?? null;
     const kind = (() => {
-      const l = local?.candidateType as string | undefined;
-      const rm = remote?.candidateType as string | undefined;
-      if (l === 'relay' || rm === 'relay') return 'relay' as const;
-      if (l !== undefined && rm !== undefined) return 'direct' as const;
+      const localCandidateType = local?.candidateType as string | undefined;
+      const remoteCandidateType = remote?.candidateType as string | undefined;
+      if (localCandidateType === 'relay' || remoteCandidateType === 'relay') return 'relay' as const;
+      if (localCandidateType !== undefined && remoteCandidateType !== undefined) return 'direct' as const;
       return 'unknown' as const;
     })();
-    const rtt = typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime * 1000 : null;
+    const roundTripTimeMs =
+      typeof candidatePair.currentRoundTripTime === 'number' ? candidatePair.currentRoundTripTime * 1000 : null;
     return {
       ...base,
       candidatePair: {
         kind,
         localCandidateType: (local?.candidateType as string | undefined) ?? null,
         remoteCandidateType: (remote?.candidateType as string | undefined) ?? null,
-        currentRoundTripTimeMs: rtt !== null ? Math.round(rtt) : null,
+        currentRoundTripTimeMs: roundTripTimeMs !== null ? Math.round(roundTripTimeMs) : null,
       },
     };
   }

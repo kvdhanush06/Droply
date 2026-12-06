@@ -33,26 +33,26 @@ export const HISTORY_CHANGED_EVENT = 'droply-history-changed';
 
 function isValidEntry(raw: unknown): raw is HistoryEntry {
   if (typeof raw !== 'object' || raw === null) return false;
-  const e = raw as Record<string, unknown>;
+  const entryData = raw as Record<string, unknown>;
   return (
-    typeof e.id === 'string' &&
-    e.id.length <= 64 &&
-    typeof e.name === 'string' &&
-    e.name.length <= MAX_NAME_LENGTH &&
-    typeof e.size === 'number' &&
-    Number.isFinite(e.size) &&
-    e.size >= 0 &&
-    typeof e.bytesTransferred === 'number' &&
-    Number.isFinite(e.bytesTransferred) &&
-    e.bytesTransferred >= 0 &&
-    (e.direction === 'sent' || e.direction === 'received') &&
-    (e.status === 'completed' || e.status === 'failed' || e.status === 'cancelled') &&
-    (e.senderName === null || typeof e.senderName === 'string') &&
-    (e.receiverName === null || typeof e.receiverName === 'string') &&
-    typeof e.secure === 'boolean' &&
-    typeof e.zipped === 'boolean' &&
-    typeof e.finishedAt === 'number' &&
-    Number.isFinite(e.finishedAt)
+    typeof entryData.id === 'string' &&
+    entryData.id.length <= 64 &&
+    typeof entryData.name === 'string' &&
+    entryData.name.length <= MAX_NAME_LENGTH &&
+    typeof entryData.size === 'number' &&
+    Number.isFinite(entryData.size) &&
+    entryData.size >= 0 &&
+    typeof entryData.bytesTransferred === 'number' &&
+    Number.isFinite(entryData.bytesTransferred) &&
+    entryData.bytesTransferred >= 0 &&
+    (entryData.direction === 'sent' || entryData.direction === 'received') &&
+    (entryData.status === 'completed' || entryData.status === 'failed' || entryData.status === 'cancelled') &&
+    (entryData.senderName === null || typeof entryData.senderName === 'string') &&
+    (entryData.receiverName === null || typeof entryData.receiverName === 'string') &&
+    typeof entryData.secure === 'boolean' &&
+    typeof entryData.zipped === 'boolean' &&
+    typeof entryData.finishedAt === 'number' &&
+    Number.isFinite(entryData.finishedAt)
   );
 }
 
@@ -79,14 +79,14 @@ function persist(entries: HistoryEntry[]): void {
 
 /** Adds a finished transfer to the top of the history (newest first). */
 export function appendHistory(entry: HistoryEntry): void {
-  const entries = loadHistory().filter((e) => e.id !== entry.id);
+  const entries = loadHistory().filter((historyEntry) => historyEntry.id !== entry.id);
   entries.unshift(entry);
   persist(entries.slice(0, MAX_HISTORY_ENTRIES));
 }
 
 /** Removes one entry from the history (newest-first order preserved). */
 export function deleteHistoryEntry(id: string): void {
-  persist(loadHistory().filter((e) => e.id !== id));
+  persist(loadHistory().filter((historyEntry) => historyEntry.id !== id));
 }
 
 export function clearHistory(): void {

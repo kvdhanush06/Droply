@@ -51,7 +51,7 @@ function isLocalOrPrivate(hostname: string): boolean {
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
     const octets = ipv4.slice(1).map(Number);
-    if (octets.some((n) => n > 255)) return false;
+    if (octets.some((octet) => octet > 255)) return false;
     const [a = -1, b = -1] = octets;
     if (a === 127) return true; // loopback
     if (a === 10 || a === 192) return true; // 10.0.0.0/8, 192.168.0.0/16

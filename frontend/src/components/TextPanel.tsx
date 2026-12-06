@@ -136,7 +136,7 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: TextPanel
         value={draft}
         maxLength={MAX_TEXT_LENGTH}
         placeholder="Paste a link, a note, a snippet — anything text."
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(event) => setDraft(event.target.value)}
         disabled={disabled}
       />
       {/* Not a live region: this counter changes on every keystroke, and a

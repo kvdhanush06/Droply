@@ -147,12 +147,12 @@ const peerIdSchema = z.string().regex(PEER_ID_PATTERN);
  * case-insensitive compare of this sanitized value.
  */
 export function sanitizeDeviceName(raw: string): string | null {
-  let out = '';
-  for (const ch of raw) {
-    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(ch)) continue;
-    out += ch;
+  let sanitizedName = '';
+  for (const character of raw) {
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(character)) continue;
+    sanitizedName += character;
   }
-  const trimmed = out.trim().slice(0, MAX_DEVICE_NAME_LENGTH).trim();
+  const trimmed = sanitizedName.trim().slice(0, MAX_DEVICE_NAME_LENGTH).trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -295,7 +295,7 @@ export function parseClientMessage(
       const payload = signalPayloadSchema.safeParse(payloadFields);
       if (!payload.success) {
         const issue = payload.error.issues[0];
-        const path = issue?.path.filter((p) => p !== 'candidate' && p !== 'sdp') ?? [];
+        const path = issue?.path.filter((pathSegment) => pathSegment !== 'candidate' && pathSegment !== 'sdp') ?? [];
         if (path.includes('to')) {
           return { ok: false, code: 'PROTOCOL_ERROR', message: 'Signal target peer id is not valid.' };
         }

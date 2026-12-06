@@ -158,10 +158,10 @@ export function HomePage() {
             maxLength={MAX_DEVICE_NAME_LENGTH}
             autoComplete="off"
             spellCheck={false}
-            onChange={(e) => {
-              setNameDraft(e.target.value);
+            onChange={(event) => {
+              setNameDraft(event.target.value);
               if (nameError) setNameError(null);
-              const name = sanitizeDeviceName(e.target.value);
+              const name = sanitizeDeviceName(event.target.value);
               if (name) session.setDeviceName(name);
             }}
             onBlur={() => {
@@ -205,7 +205,7 @@ export function HomePage() {
             className="input"
             placeholder="Paste the Droply invitation link"
             value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
+            onChange={(event) => setJoinCode(event.target.value)}
             autoComplete="off"
             autoCapitalize="characters"
             spellCheck={false}
