@@ -231,7 +231,7 @@ class RollingMeter {
  */
 export class TransferEngine {
   private readonly peer: PeerConnection;
-  /** Event sinks (wired once at construction; tests may re-wire individual handlers). */
+  /** Event sinks, wired once at construction. */
   readonly events: TransferEngineEvents;
   private readonly outgoing = new Map<string, OutgoingState>();
   private readonly incoming = new Map<string, IncomingState>();

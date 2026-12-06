@@ -36,7 +36,7 @@ export function createLogger(level: LogLevel = 'info'): Logger {
   };
 }
 
-/** Logger that discards everything — used by tests. */
+/** Logger implementation that discards messages. */
 export function createSilentLogger(): Logger {
   return {
     debug: () => undefined,
