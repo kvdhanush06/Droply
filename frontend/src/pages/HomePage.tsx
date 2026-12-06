@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRightLeft, PlusCircle, LogIn, ShieldCheck, Zap, UserX, MonitorSmartphone, Download } from 'lucide-react';
 import { useRoomSession } from '../hooks/useRoomSession';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { isWebRtcSupported } from '../config/env';
 import { normalizeRoomCode } from '../utils/roomCode';
+import { cleanShareTargetSearch } from '../utils/shareTarget';
 import { MAX_DEVICE_NAME_LENGTH, sanitizeDeviceName } from '../utils/deviceName';
 import { HistoryPanel } from '../components/HistoryPanel';
 import { useToast } from '../components/Toast';
@@ -13,6 +14,7 @@ import { useToast } from '../components/Toast';
 export function HomePage() {
   const { session, snapshot } = useRoomSession();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params] = useSearchParams();
   const { notify } = useToast();
   const [joinCode, setJoinCode] = useState('');
@@ -46,8 +48,17 @@ export function HomePage() {
   // The manifest shortcut and the OS share sheet both land here with a hint.
   // The shared payload itself is staged for the room rather than sent, since
   // nothing is connected until the user creates or joins one.
-  const sharedPayload = params.get('text') ?? params.get('url') ?? params.get('title');
-  const wantsRoom = params.get('action') === 'create';
+  // Capture the payload before scrubbing it from browser history/address bar.
+  const [sharedPayload] = useState(() => params.get('text') ?? params.get('url') ?? params.get('title'));
+  const [wantsRoom] = useState(() => params.get('action') === 'create');
+
+  useEffect(() => {
+    if (!params.has('text') && !params.has('url') && !params.has('title')) return;
+    navigate(
+      { pathname: location.pathname, search: cleanShareTargetSearch(location.search), hash: location.hash },
+      { replace: true, state: location.state },
+    );
+  }, [location, navigate, params]);
 
   useEffect(() => {
     if (wantsRoom && supported && hasDeviceName) {

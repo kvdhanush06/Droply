@@ -13,7 +13,7 @@
   --surface: #ffffff;
   --surface-hover: #f2f7f5;
   --border: #d9e2df;
-  --border-strong: #b9c9c4;
+  --border-strong: #687a74;
 
   --text: #10201b;
   --text-secondary: #47605a;
@@ -70,7 +70,7 @@ html.dark {
   --surface: #17241d;
   --surface-hover: #1d2d25;
   --border: #26362f;
-  --border-strong: #3a4f46;
+  --border-strong: #6f8a81;
 
   --text: #e8f5f0;
   --text-secondary: #a7c4ba;
