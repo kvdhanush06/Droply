@@ -12,7 +12,7 @@ interface Props {
   conversation: ConversationEntry[];
   onSend: (text: string) => boolean;
   /** Clears the persisted conversation (both sides of this device). */
-  onClear: () => void;
+  onClear: () => boolean | void;
 }
 
 /** Keeps its own scroll position: re-rendering the whole panel on every keystroke (a state change) must not reset the history scroll. */
@@ -101,6 +101,12 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: Props) {
     void copyEntry(text);
   };
 
+  const clearConversation = () => {
+    if (onClear() === false) {
+      notify('error', 'Could not clear the saved conversation. Your messages are still stored in this browser.');
+    }
+  };
+
   return (
     <section className="card" aria-labelledby="text-panel-heading">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -111,13 +117,14 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: Props) {
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            onClick={onClear}
+            onClick={clearConversation}
             aria-label="Clear the text conversation"
           >
             <Trash2 size={14} aria-hidden /> Clear
           </button>
         )}
       </div>
+      <p className="hint">Conversation messages are saved in this browser until cleared. They are not uploaded to Droply.</p>
 
       {conversation.length > 0 && <ConversationList conversation={conversation} onCopy={onCopy} />}
 

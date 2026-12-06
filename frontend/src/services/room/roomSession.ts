@@ -1123,9 +1123,10 @@ export class RoomSession {
   }
 
   /** Clears the shared-text conversation on this device (and its storage). */
-  clearConversation(): void {
-    clearStoredConversation();
+  clearConversation(): boolean {
+    if (!clearStoredConversation()) return false;
     if (this.snapshot.conversation.length > 0) this.setSnapshot({ conversation: [] });
+    return true;
   }
 
   private setSnapshot(partial: Partial<RoomSnapshot>): void {
