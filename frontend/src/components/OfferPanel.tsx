@@ -3,6 +3,7 @@ import { CheckCircle2, FolderUp, HardDrive, ShieldCheck, XCircle } from 'lucide-
 import type { OfferEntry } from '../types';
 import { formatBytes } from '../utils/format';
 import { pickDiskWriter, type DiskWriter } from '../services/transfer/diskStreaming';
+import { MAX_IN_MEMORY_RECEIVE_BYTES } from '../services/transfer/constants';
 
 interface OfferPanelProps {
   offers: OfferEntry[];
@@ -48,8 +49,11 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
   // The picker has to open inside the click that granted consent, so this
   // cannot be moved out of the handler.
   const acceptAll = async (offer: OfferEntry) => {
-    const toDisk = canStreamToDisk && diskByBatch.get(offer.batchId) === true;
+    const fileSize = offer.items.length === 1 ? offer.items[0]!.size : 0;
+    const diskByDefault = offer.items.length === 1 && fileSize > MAX_IN_MEMORY_RECEIVE_BYTES;
+    const toDisk = canStreamToDisk && (diskByBatch.get(offer.batchId) ?? diskByDefault);
     const writer = toDisk ? await pickDiskWriter(offer.items[0]!.name) : null;
+    if (toDisk && !writer) return;
     onAcceptAll(offer.batchId, writer);
   };
 
@@ -72,6 +76,11 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
         const selected = selectedByBatch.get(offer.batchId) ?? new Set(offer.items.map((_, i) => i));
         const sender = offer.senderName ?? 'A device';
         const singleFile = offer.items.length === 1;
+        const totalBytes = offer.items.reduce((total, item) => total + item.size, 0);
+        const selectedBytes = offer.items.reduce((total, item, index) => total + (selected.has(index) ? item.size : 0), 0);
+        const exceedsMemoryBudget = totalBytes > MAX_IN_MEMORY_RECEIVE_BYTES;
+        const saveLargeSingleFileToDisk = canStreamToDisk && singleFile && offer.items[0]!.size > MAX_IN_MEMORY_RECEIVE_BYTES;
+        const diskEnabled = canStreamToDisk && (diskByBatch.get(offer.batchId) ?? saveLargeSingleFileToDisk);
         return (
           <div key={offer.batchId} className="offer">
             <p className="offer-intro">
@@ -100,7 +109,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
               <label className="dropzone-toggle">
                 <input
                   type="checkbox"
-                  checked={diskByBatch.get(offer.batchId) === true}
+                  checked={diskEnabled}
                   onChange={(event) => toggleDisk(offer.batchId, event.target.checked)}
                 />
                 Save directly to disk (keeps large files out of memory)
@@ -111,7 +120,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={() => void acceptAll(offer)}
-                disabled={selected.size === 0}
+                disabled={selected.size === 0 || (!diskEnabled && selectedBytes > MAX_IN_MEMORY_RECEIVE_BYTES)}
               >
                 <CheckCircle2 size={14} aria-hidden /> Accept all
               </button>
@@ -119,7 +128,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
                 type="button"
                 className="btn btn-sm btn-outline"
                 onClick={() => onAcceptSelected(offer.batchId, [...selected])}
-                disabled={selected.size === 0}
+                disabled={selected.size === 0 || selectedBytes > MAX_IN_MEMORY_RECEIVE_BYTES}
               >
                 Accept selected ({selected.size})
               </button>
@@ -127,6 +136,13 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
                 <XCircle size={14} aria-hidden /> Decline
               </button>
             </div>
+            {exceedsMemoryBudget && (
+              <p className="hint" role="note">
+                This offer exceeds the {formatBytes(MAX_IN_MEMORY_RECEIVE_BYTES)} in-memory receive budget. Save a
+                single large file directly to disk, or select a smaller set of files. If this browser cannot save
+                directly to disk, accept only a smaller set.
+              </p>
+            )}
             {offer.secure && (
               <p className="hint">
                 <FolderUp size={12} aria-hidden style={{ verticalAlign: '-2px', marginRight: 4 }} />

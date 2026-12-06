@@ -22,7 +22,12 @@ import {
   type FileMeta,
   type OfferDecision,
 } from './protocol';
-import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS, PROTOCOL_VERSION } from './constants';
+import {
+  DEFAULT_CONCURRENT_TRANSFERS,
+  MAX_CONCURRENT_TRANSFERS,
+  MAX_IN_MEMORY_RECEIVE_BYTES,
+  PROTOCOL_VERSION,
+} from './constants';
 import type { DeviceKind } from './protocol';
 import { createChunkSource, type ChunkSource } from './chunkSource';
 import { zipInWorker } from './heavyTasks';
@@ -151,6 +156,34 @@ interface IncomingState {
   resumeTimer: number | null;
   /** When set, decrypted chunks stream straight to disk instead of RAM. */
   writer: DiskWriter | null;
+  memoryReservation: symbol | null;
+}
+
+let reservedMemoryReceiveBytes = 0;
+const memoryReservations = new Map<symbol, number>();
+const downloadMemoryReservations = new Map<string, symbol>();
+
+function reserveMemoryReceive(size: number): symbol | null {
+  if (reservedMemoryReceiveBytes + size > MAX_IN_MEMORY_RECEIVE_BYTES) return null;
+  const reservation = Symbol('in-memory receive');
+  memoryReservations.set(reservation, size);
+  reservedMemoryReceiveBytes += size;
+  return reservation;
+}
+
+function releaseMemoryReceive(reservation: symbol | null): void {
+  if (!reservation) return;
+  const size = memoryReservations.get(reservation);
+  if (size === undefined) return;
+  reservedMemoryReceiveBytes -= size;
+  memoryReservations.delete(reservation);
+}
+
+export function releaseDownloadMemory(downloadUrl: string): void {
+  const reservation = downloadMemoryReservations.get(downloadUrl);
+  if (!reservation) return;
+  downloadMemoryReservations.delete(downloadUrl);
+  releaseMemoryReceive(reservation);
 }
 
 interface AcceptedOffer {
@@ -1140,6 +1173,21 @@ export class TransferEngine {
         this.sendTransferError(message.transferId, 'The transfer does not match its accepted offer.');
         return;
       }
+      if (existing.memoryReservation === null && existing.writer === null) {
+        const writer = this.pendingWriters.get(message.batchId) ?? null;
+        if (writer) {
+          this.pendingWriters.delete(message.batchId);
+          existing.writer = writer;
+          existing.item.savedToDisk = true;
+        } else {
+          existing.memoryReservation = reserveMemoryReceive(message.file.size);
+          if (!existing.memoryReservation) {
+            this.sendTransferError(message.transferId, 'This receive would exceed the in-memory safety limit. Choose direct-to-disk saving or fewer files.');
+            this.failIncoming(message.transferId, 'failed', 'This transfer exceeds the safe in-memory receive limit.');
+            return;
+          }
+        }
+      }
       // Resume: the sender restarted a transfer we already know about. Keep
       // the received prefix and tell the sender exactly where to continue so
       // no gap can open across the dropped link.
@@ -1166,7 +1214,7 @@ export class TransferEngine {
       this.sendTransferError(message.transferId, 'Password verification is required before receiving this file.');
       return;
     }
-    if (!this.consumeAcceptedManifest(message.batchId, message.file)) return;
+    if (message.offset > 0 && !this.consumeAcceptedManifest(message.batchId, message.file)) return;
     const item = this.makeItem(message.transferId, message.file.name, message.file.size, 'incoming');
     if (message.file.relativePath) item.name = message.file.relativePath;
     if (message.offset > 0) {
@@ -1186,6 +1234,7 @@ export class TransferEngine {
         paused: false,
         resumeTimer: null,
         writer: null,
+        memoryReservation: null,
       });
       if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
       this.emit(item, true);
@@ -1196,6 +1245,18 @@ export class TransferEngine {
     item.zipped = message.file.mimeType === 'application/zip';
     item.mimeType = message.file.mimeType;
     const writer = this.pendingWriters.get(message.batchId) ?? null;
+    const memoryReservation = writer ? null : reserveMemoryReceive(message.file.size);
+    if (!writer && !memoryReservation) {
+      this.sendTransferError(message.transferId, 'This receive would exceed the in-memory safety limit. Choose direct-to-disk saving or fewer files.');
+      item.status = 'failed';
+      item.error = 'This transfer exceeds the safe in-memory receive limit.';
+      this.emit(item, true);
+      return;
+    }
+    if (!this.consumeAcceptedManifest(message.batchId, message.file)) {
+      releaseMemoryReceive(memoryReservation);
+      return;
+    }
     if (writer) this.pendingWriters.delete(message.batchId);
     if (writer) item.savedToDisk = true;
     const state: IncomingState = {
@@ -1210,6 +1271,7 @@ export class TransferEngine {
       paused: false,
       resumeTimer: null,
       writer,
+      memoryReservation,
     };
     this.incoming.set(message.transferId, state);
     if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
@@ -1348,9 +1410,15 @@ export class TransferEngine {
     // still complete the transfer; only the direct Save link is unavailable.
     try {
       state.item.downloadUrl = URL.createObjectURL(blob);
+      if (state.memoryReservation && state.item.downloadUrl) {
+        downloadMemoryReservations.set(state.item.downloadUrl, state.memoryReservation);
+        state.memoryReservation = null;
+      }
     } catch {
       state.item.downloadUrl = null;
     }
+    releaseMemoryReceive(state.memoryReservation);
+    state.memoryReservation = null;
     state.item.status = 'completed';
     state.item.integrityVerified = true;
     this.incoming.delete(transferId);
@@ -1379,6 +1447,8 @@ export class TransferEngine {
       void writer.abort?.().catch(() => undefined);
     }
     state.memoryParts = [];
+    releaseMemoryReceive(state.memoryReservation);
+    state.memoryReservation = null;
     state.item.status = status;
     state.item.error = message;
     this.incoming.delete(transferId);

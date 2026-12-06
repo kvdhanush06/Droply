@@ -135,10 +135,10 @@ export function PhoneToComputerPage() {
       <h2>What works well</h2>
       <Pros
         items={[
-          'No size cap — a 40 GB video folder moves at the speed of your network',
+          'Files can be up to 16 GiB each; practical limits depend on the browser, available storage and whether direct-to-disk saving is supported',
           'Folders keep their structure, so dropping in a camera roll does not flatten it',
           'Both devices can be on completely different networks, including a phone on cellular data',
-          'Nothing is retained: close the room and it is gone',
+          'Room state is temporary; transfer history and conversation text may remain in this browser until you clear them',
         ]}
       />
 

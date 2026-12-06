@@ -57,7 +57,7 @@ ids and signaling metadata — in memory only, never persisted.
 | Web Workers | Chunk reads and zipping run off the main thread with an automatic inline fallback, so large transfers never jank the UI |
 | Receiver consent | Nothing is received before the device owner accepts — whole batch or per file/folder selection; offers expire and can be declined |
 | Password protection | Optional end-to-end gate: PBKDF2-SHA256 (250k iterations) challenge–verifier handshake, then AES-GCM encrypted chunks; password never leaves the devices |
-| Transfer resume | Paused transfers resume from the last byte; dropped links park in-flight work and resume when the connection returns; background tabs keep streaming via event-driven loops + Screen Wake Lock |
+| Transfer resume | Paused transfers resume from the last byte and dropped links attempt to resume; browser or operating-system suspension can pause or end transfers, even with a Screen Wake Lock |
 | Text transfer | Typed text, clipboard send, per-message copy, conversation history |
 | Pairing | Short unguessable room codes (`XXXX-XXXX`, 32-symbol alphabet), QR code, copy link/code, native Web Share |
 | UX | Dark/light themes with system detection, responsive layout, WCAG-conscious components (roles, aria-live, keyboard-first drop zone), error boundary, toast notifications |
@@ -133,7 +133,7 @@ Droply is deployed as a single compute-only Node.js service on Render:
 - **Blueprint:** [`render.yaml`](./render.yaml)
 
 The deployment uses
-pm ci --include=dev && npm run build` so Vite and other build-time development
+`npm ci --include=dev && npm run build` so Vite and other build-time development
 dependencies are available during the production build. No database or persistent disk is required.
 
 ### Docker
@@ -159,7 +159,7 @@ Droply will use it automatically as a fallback. Relayed traffic stays DTLS-encry
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /health` | Liveness + `{ status, rooms, connections }` JSON |
+| `GET /health` | Liveness response: `{ "status": "ok" }` |
 | `GET /api/config` | Public runtime config: ICE servers, `maxRoomPeers`, `roomTtlSeconds` |
 | `GET|HEAD /*` | Static frontend with SPA fallback; all other methods → `405` |
 

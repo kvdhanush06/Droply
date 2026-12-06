@@ -20,8 +20,8 @@ services:
       - key: NODE_VERSION
         value: "24"
 
-      # Render terminates TLS in front of the service, so X-Forwarded-For is
-      # trustworthy here and rate limiting needs the real client IP.
+      # Render appends the visitor address to X-Forwarded-For. The server uses
+      # the rightmost valid address so a caller-supplied leading value is ignored.
       - key: TRUST_PROXY
         value: "true"
 

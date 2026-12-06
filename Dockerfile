@@ -30,7 +30,10 @@ COPY --from=backend-build /app/backend/package.json ./backend/package.json
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 
 # Production dependencies only.
-RUN cd backend && npm install --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY package.json package-lock.json ./
+COPY backend/package.json ./backend/
+RUN npm ci --omit=dev --workspace backend --include-workspace-root=false --no-audit --no-fund \
+  && npm cache clean --force
 
 USER droply
 EXPOSE 3000

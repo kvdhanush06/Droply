@@ -14,6 +14,9 @@ export interface ChunkSource {
 interface PendingRequest {
   resolve: (buffer: ArrayBuffer) => void;
   reject: (err: Error) => void;
+  entry: FileMeta & { file: File };
+  offset: number;
+  length: number;
 }
 
 /**
@@ -33,6 +36,8 @@ export class WorkerChunkSource implements ChunkSource {
   private nextId = 1;
   private nextWorker = 0;
   private disposed = false;
+  private failed = false;
+  private readonly inlineSource = new InlineChunkSource();
 
   constructor(workerCount: number) {
     const size = Math.max(1, Math.floor(workerCount));
@@ -51,12 +56,14 @@ export class WorkerChunkSource implements ChunkSource {
         }
         pending.resolve(response.buffer ?? new ArrayBuffer(0));
       };
-      worker.onerror = () => this.failAll(new Error('Worker crashed while reading.'));
+      worker.onerror = () => this.recoverFromWorkerFailure();
+      worker.onmessageerror = () => this.recoverFromWorkerFailure();
       this.workers.push(worker);
     }
   }
 
   async read(entry: FileMeta & { file: File }, offset: number, length: number): Promise<ArrayBuffer> {
+    if (this.failed && !this.disposed) return this.inlineSource.read(entry, offset, length);
     if (this.disposed || this.workers.length === 0) {
       throw new Error('The chunk reader has been closed.');
     }
@@ -64,9 +71,28 @@ export class WorkerChunkSource implements ChunkSource {
     const worker = this.workers[this.nextWorker % this.workers.length]!;
     this.nextWorker += 1;
     return new Promise<ArrayBuffer>((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject });
-      worker.postMessage({ kind: 'read', requestId, file: entry.file, offset, length });
+      this.pending.set(requestId, { resolve, reject, entry, offset, length });
+      try {
+        worker.postMessage({ kind: 'read', requestId, file: entry.file, offset, length });
+      } catch (error) {
+        this.pending.delete(requestId);
+        reject(error instanceof Error ? error : new Error('Could not send a read request to the worker.'));
+      }
     });
+  }
+
+  private recoverFromWorkerFailure(): void {
+    if (this.failed || this.disposed) return;
+    this.failed = true;
+    for (const worker of this.workers) worker.terminate();
+    this.workers.length = 0;
+
+    for (const [requestId, pending] of this.pending) {
+      this.pending.delete(requestId);
+      void this.inlineSource
+        .read(pending.entry, pending.offset, pending.length)
+        .then(pending.resolve, pending.reject);
+    }
   }
 
   /** Nothing can complete once the pool is gone, so reject rather than hang. */

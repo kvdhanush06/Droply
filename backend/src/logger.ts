@@ -10,9 +10,8 @@ export interface Logger {
 const LEVEL_ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 /**
- * Minimal operational logger. It only ever receives event names and safe
- * operational fields (counts, durations, ids). Signaling payloads, file
- * metadata, clipboard data and message contents must never be logged.
+ * Operational logger. Callers must omit IPs, room and peer identifiers,
+ * signaling payloads, file metadata, clipboard data, and message contents.
  */
 export function createLogger(level: LogLevel = 'info'): Logger {
   const threshold = LEVEL_ORDER[level];

@@ -12,7 +12,13 @@ import type {
 } from '../../types';
 import { SignalingClient } from '../signaling/signalingClient';
 import { PeerConnection } from '../webrtc/peerConnection';
-import { TransferEngine, type IncomingOffer, type OutgoingEntry, type SendOptions } from '../transfer/fileTransfer';
+import {
+  releaseDownloadMemory,
+  TransferEngine,
+  type IncomingOffer,
+  type OutgoingEntry,
+  type SendOptions,
+} from '../transfer/fileTransfer';
 import type { DiskWriter } from '../transfer/diskStreaming';
 import { serializeControl, PROTOCOL_VERSION } from '../transfer/protocol';
 import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../transfer/constants';
@@ -844,7 +850,10 @@ export class RoomSession {
   dismissTransfer(transferId: string): void {
     const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     if (!item || !isTerminalStatus(item.status)) return;
-    if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
+    if (item.downloadUrl) {
+      URL.revokeObjectURL(item.downloadUrl);
+      releaseDownloadMemory(item.downloadUrl);
+    }
     this.peers.get(item.peerId)?.engine.forgetTransfer(transferId);
     this.setSnapshot({ transfers: this.snapshot.transfers.filter((transfer) => transfer.transferId !== transferId) });
   }
@@ -854,6 +863,7 @@ export class RoomSession {
     const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
     if (item?.downloadUrl) {
       URL.revokeObjectURL(item.downloadUrl);
+      releaseDownloadMemory(item.downloadUrl);
       this.updateTransfer(transferId, (transfer) => ({ ...transfer, downloadUrl: null }));
     }
   }
@@ -1067,7 +1077,10 @@ export class RoomSession {
         );
         if (removable >= 0) {
           const dropped = transfers[removable];
-          if (dropped?.downloadUrl) URL.revokeObjectURL(dropped.downloadUrl);
+          if (dropped?.downloadUrl) {
+            URL.revokeObjectURL(dropped.downloadUrl);
+            releaseDownloadMemory(dropped.downloadUrl);
+          }
           transfers = transfers.filter((_, i) => i !== removable);
         }
       }
@@ -1161,7 +1174,10 @@ export class RoomSession {
     this.rejoining = false;
     this.migratingBatches = [];
     for (const item of this.snapshot.transfers) {
-      if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
+      if (item.downloadUrl) {
+        URL.revokeObjectURL(item.downloadUrl);
+        releaseDownloadMemory(item.downloadUrl);
+      }
     }
     // The device identity survives room changes; everything else resets.
     this.setSnapshot({ ...INITIAL_SNAPSHOT, deviceName: this.snapshot.deviceName });

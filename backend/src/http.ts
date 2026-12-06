@@ -12,6 +12,8 @@ import { KeyedRateLimiter } from './rateLimit.js';
 
 const gzip = promisify(zlib.gzip);
 const brotli = promisify(zlib.brotliCompress);
+const gzipSync = zlib.gzipSync;
+const brotliSync = zlib.brotliCompressSync;
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -63,10 +65,34 @@ async function statOrNull(filePath: string): Promise<fs.Stats | null> {
 
 function negotiatedEncoding(header: string | undefined, type: string, size: number): Encoding {
   if (!header || !COMPRESSIBLE.test(type) || size < MIN_COMPRESS_BYTES) return 'identity';
-  const accepted = header.toLowerCase();
-  if (accepted.includes('br')) return 'br';
-  if (accepted.includes('gzip')) return 'gzip';
-  return 'identity';
+  const qualities = new Map<string, number>();
+  for (const item of header.toLowerCase().split(',')) {
+    const [namePart, ...parameters] = item.trim().split(';');
+    const name = (namePart ?? '').trim();
+    if (!name) continue;
+    let quality = 1;
+    for (const parameter of parameters) {
+      const [key, value] = parameter.trim().split('=', 2);
+      if (key === 'q') {
+        quality = value && /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(value) ? Number(value) : 0;
+        break;
+      }
+    }
+    if (!qualities.has(name)) qualities.set(name, quality);
+  }
+
+  const wildcardQuality = qualities.get('*');
+  const qualityFor = (encoding: Encoding): number => {
+    const explicitQuality = qualities.get(encoding);
+    if (explicitQuality !== undefined) return explicitQuality;
+    if (encoding === 'identity') return wildcardQuality === 0 ? 0 : 1;
+    return wildcardQuality ?? 0;
+  };
+
+  return (['br', 'gzip', 'identity'] as const)
+    .map((encoding, preference) => ({ encoding, quality: qualityFor(encoding), preference }))
+    .filter(({ quality }) => quality > 0)
+    .sort((left, right) => right.quality - left.quality || left.preference - right.preference)[0]?.encoding ?? 'identity';
 }
 
 async function compress(body: Buffer, encoding: Exclude<Encoding, 'identity'>): Promise<Buffer> {
@@ -128,9 +154,9 @@ function sendJson(
   // sendJson is synchronous by signature, so the encoding runs inline. These
   // bodies are a few hundred bytes, which is below every threshold that would
   // make this worth making async.
-  const compressed = zlib.brotliCompressSync(payload, {
-    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 },
-  });
+  const compressed = encoding === 'br'
+    ? brotliSync(payload, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+    : gzipSync(payload, { level: 6 });
   res.writeHead(status, {
     ...headers,
     'Content-Length': compressed.byteLength,

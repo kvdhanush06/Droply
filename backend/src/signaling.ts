@@ -16,6 +16,7 @@ import { KeyedRateLimiter, TokenBucket } from './rateLimit.js';
 import { clientIp } from './clientIp.js';
 
 const WS_OPEN = 1;
+const MAX_OUTBOUND_BUFFER_BYTES = 256 * 1024;
 
 interface ClientState {
   ws: WebSocket;
@@ -153,7 +154,7 @@ export class SignalingServer {
     }
     const ip = clientIp(req, this.config.trustProxy);
     if (!isOriginAllowed(req.headers.origin, req.headers.host, this.config)) {
-      this.logger.warn('ws_origin_rejected', { ip });
+      this.logger.warn('ws_origin_rejected');
       rejectUpgrade(socket, '403 Forbidden');
       return;
     }
@@ -162,7 +163,7 @@ export class SignalingServer {
       return;
     }
     if (!this.connectionLimiter.allow(ip)) {
-      this.logger.warn('ws_rate_limited', { ip, kind: 'connect' });
+      this.logger.warn('ws_rate_limited', { kind: 'connect' });
       rejectUpgrade(socket, '429 Too Many Requests');
       return;
     }
@@ -185,7 +186,7 @@ export class SignalingServer {
     };
     this.clients.add(state);
     if (this.stats) this.stats.connections += 1;
-    this.logger.debug('ws_connected', { ip, connections: this.clients.size });
+    this.logger.debug('ws_connected', { connections: this.clients.size });
 
     ws.on('pong', () => {
       state.isAlive = true;
@@ -425,7 +426,7 @@ export class SignalingServer {
     state.malformedCount += 1;
     this.send(state, { type: 'error', code, message });
     if (state.malformedCount >= this.config.maxMalformedMessages) {
-      this.logger.warn('ws_closed_malformed', { ip: state.ip });
+      this.logger.warn('ws_closed_malformed');
       state.ws.close(1003, 'Too many invalid messages');
     }
   }
@@ -446,9 +447,17 @@ export class SignalingServer {
   }
 
   private send(state: ClientState, message: ServerMessage): void {
-    if (state.ws.readyState === WS_OPEN) {
-      state.ws.send(serializeMessage(message));
+    if (state.ws.readyState !== WS_OPEN) return;
+    const payload = serializeMessage(message);
+    const payloadBytes = Buffer.byteLength(payload, 'utf8');
+    if (state.ws.bufferedAmount + payloadBytes > MAX_OUTBOUND_BUFFER_BYTES) {
+      this.logger.warn('ws_slow_consumer_disconnected', { bufferedBytes: state.ws.bufferedAmount });
+      state.ws.terminate();
+      return;
     }
+    state.ws.send(payload, (error) => {
+      if (error) this.onDisconnect(state);
+    });
   }
 
   get connectionCount(): number {

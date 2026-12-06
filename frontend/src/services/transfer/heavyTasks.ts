@@ -32,6 +32,7 @@ function spawnClient(): Promise<Client | null> {
   try {
     const worker = new Worker(new URL('./transferWorker.ts', import.meta.url), { type: 'module' });
     const pending = new Map<number, PendingTask>();
+    const client: Client = { worker, pending };
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       const response = event.data;
       const task = pending.get(response.requestId);
@@ -51,11 +52,17 @@ function spawnClient(): Promise<Client | null> {
       pending.delete(response.requestId);
       task.resolve((response.kind === 'zip' ? response.blob : response.bits) as never);
     };
-    worker.onerror = () => {
+    const handleWorkerFailure = () => {
       for (const task of pending.values()) task.reject(new Error('Worker task failed.'));
       pending.clear();
+      worker.terminate();
+      void clientPromise?.then((currentClient) => {
+        if (currentClient === client) clientPromise = null;
+      });
     };
-    return Promise.resolve({ worker, pending });
+    worker.onerror = handleWorkerFailure;
+    worker.onmessageerror = handleWorkerFailure;
+    return Promise.resolve(client);
   } catch {
     // Some engines accept `new Worker` but reject module workers.
     return Promise.resolve(null);
@@ -75,7 +82,12 @@ async function runTask<R extends WorkerResponse>(
       reject,
       onProgress,
     });
-    client.worker.postMessage({ ...message, requestId: id });
+    try {
+      client.worker.postMessage({ ...message, requestId: id });
+    } catch (error) {
+      client.pending.delete(id);
+      reject(error instanceof Error ? error : new Error('Could not send a task to the worker.'));
+    }
   });
 }
 

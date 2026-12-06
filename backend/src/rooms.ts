@@ -102,7 +102,7 @@ export class RoomManager {
     };
     this.rooms.set(roomId, room);
     if (this.stats) this.stats.roomsCreated += 1;
-    this.logger.info('room_created', { room: roomId });
+    this.logger.info('room_created');
     return room;
   }
 
@@ -130,14 +130,14 @@ export class RoomManager {
     // Evaluated before the capacity check so the conflict is always what the
     // user is told about.
     if (RoomManager.hasNameTaken(room.peers, deviceName)) {
-      this.logger.info('room_join_name_conflict', { room: roomId });
+      this.logger.info('room_join_name_conflict');
       return 'name-exists';
     }
 
     if (!room.peers.has(peerId) && room.peers.size >= this.maxRoomPeers) return 'full';
     room.peers.set(peerId, deviceName);
     this.touch(room);
-    this.logger.info('room_joined', { room: roomId, peers: room.peers.size });
+    this.logger.info('room_joined', { peers: room.peers.size });
     return 'ok';
   }
 
@@ -158,11 +158,11 @@ export class RoomManager {
     if (room.peers.size === 0) {
       this.rooms.delete(roomId);
       if (this.stats) this.stats.roomsClosed += 1;
-      this.logger.info('room_closed', { room: roomId, reason: 'empty' });
+      this.logger.info('room_closed', { reason: 'empty' });
       return [];
     }
     this.touch(room);
-    this.logger.info('peer_left', { room: roomId, peers: room.peers.size });
+    this.logger.info('peer_left', { peers: room.peers.size });
     return [...room.peers.keys()];
   }
 
@@ -189,7 +189,7 @@ export class RoomManager {
         this.rooms.delete(id);
         expired.push(id);
         if (this.stats) this.stats.roomsExpired += 1;
-        this.logger.info('room_expired', { room: id });
+        this.logger.info('room_expired');
         this.onRoomExpired?.(id, [...room.peers.keys()]);
       }
     }
