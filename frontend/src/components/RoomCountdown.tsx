@@ -25,7 +25,7 @@ export function RoomCountdown({ expiresAt }: { expiresAt: number | null }) {
   return (
     <span
       className="hint"
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}"room-countdown"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
       title="The timer resets whenever the room is used."
     >
       <Timer size={13} aria-hidden />

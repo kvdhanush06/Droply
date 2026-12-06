@@ -514,7 +514,7 @@ export function RoomPage() {
             {ready && (
               <span
                 className="hint"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}"encryption-status"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 title="All file and text data travels over a DTLS-encrypted WebRTC connection; the server only relays connection setup."
               >
                 <ShieldCheck size={13} aria-hidden color="var(--success)" /> Encrypted link
@@ -598,7 +598,7 @@ export function RoomPage() {
       />
 
       {verifyingBatches.length > 0 && (
-        <section className="card password-panel" aria-live="polite""verifying-password">
+        <section className="card password-panel" aria-live="polite">
           <h2>
             <KeyRound size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
             Checking the password…
@@ -614,7 +614,7 @@ export function RoomPage() {
       )}
 
       {Object.entries(snapshot.zipProgress).length > 0 && (
-        <section className="card password-panel" aria-live="polite""zip-progress">
+        <section className="card password-panel" aria-live="polite">
           <h2>
             <Archive size={16} aria-hidden style={{ verticalAlign: '-3px', marginRight: 6 }} />
             Preparing your files…

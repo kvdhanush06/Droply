@@ -33,7 +33,7 @@ function ConversationList({
   return (
     <div
       className="conversation"
-      ref={listRef}"conversation"
+      ref={listRef}
       role="log"
       aria-label="Shared text history"
       aria-live="polite"

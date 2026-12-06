@@ -57,7 +57,7 @@ export function ConnectionDiagnosticsPanel({
   }
 
   return (
-    <ul className="diag-list""connection-diagnostics">
+    <ul className="diag-list">
       {peers.map((peer) => (
         <li key={peer.peerId}>
           <strong>{peer.name ?? `Device ${shortPeerId(peer.peerId)}`}</strong>{' '}

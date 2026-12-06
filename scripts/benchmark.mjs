@@ -16,7 +16,7 @@
  *
  * Prerequisites:
  *   npm install && npm run build
- *   npx playwright install chromium        (once)
+ *   npx playwright install chromium        (first use)
  *
  * Usage:
  *   npm run benchmark -- --sizes 10,100,500 --runs 3
@@ -169,7 +169,7 @@ async function runOnce(browser, sizeMb) {
 
     // Ready on both sides, not just "a badge somewhere on the page".
     for (const page of [pageA, pageB]) {
-      await page.locator('[data-testid="room-status"][data-status="ready"]').waitFor({ timeout: 60_000 });
+      await page.locator('[role="status"][data-status="ready"]').waitFor({ timeout: 60_000 });
     }
     await pageA.locator('.peer-list').getByText('Bench B').waitFor({ timeout: 60_000 });
 

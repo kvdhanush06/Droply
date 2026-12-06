@@ -6,4 +6,3 @@ dist
 .env
 .env.local
 npm-install*.log
-server-smoke*.log

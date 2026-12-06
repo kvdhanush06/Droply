@@ -30,7 +30,7 @@ export function QrCode({ value, size = 208, fallbackText }: QrCodeProps) {
 
   if (failed) {
     return (
-      <div className="qr-frame""qr-fallback">
+      <div className="qr-frame">
         <p className="dropzone-sub">QR code unavailable — use the room code below.</p>
         {fallbackText ? <p className="room-code">{fallbackText}</p> : null}
       </div>

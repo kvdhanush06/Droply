@@ -6,6 +6,3 @@ dist/
 .env.*.local
 .DS_Store
 Thumbs.db
-
-# Regenerate with `npm run benchmark`; the numbers belong in the commit
-# message or docs, not in a file that goes stale the moment they change.

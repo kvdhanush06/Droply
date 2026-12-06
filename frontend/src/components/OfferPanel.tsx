@@ -73,7 +73,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
         const sender = offer.senderName ?? 'A device';
         const singleFile = offer.items.length === 1;
         return (
-          <div key={offer.batchId} className="offer"`offer-${offer.batchId}`}>
+          <div key={offer.batchId} className="offer">
             <p className="offer-intro">
               {offer.secure
                 ? `${sender} wants to send you password-protected files:`

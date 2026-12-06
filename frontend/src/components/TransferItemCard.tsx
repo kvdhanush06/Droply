@@ -96,7 +96,7 @@ export function TransferItemCard({ item, stats, onCancel, onPause, onResume, onR
 
   return (
     <li
-      className="transfer-item"`transfer-${item.transferId}`}
+      className="transfer-item"
       data-direction={item.direction}
       data-active={item.status === 'active' ? 'true' : 'false'}
     >

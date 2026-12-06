@@ -107,7 +107,7 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
             type="button"
             className="btn btn-sm btn-ghost"
             onClick={() => setHistoryEnabled(!recording)}
-            aria-pressed={recording}"history-recording-toggle"
+            aria-pressed={recording}
           >
             {recording ? <EyeOff size={14} aria-hidden /> : <History size={14} aria-hidden />}
             {recording ? 'Stop recording' : 'Record history'}

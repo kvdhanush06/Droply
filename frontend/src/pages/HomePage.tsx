@@ -259,7 +259,7 @@ export function HomePage() {
           </div>
         )}
         {installed && (
-          <p className="hint" style={{ marginTop: 'var(--space-4)' }}"installed-note">
+          <p className="hint" style={{ marginTop: 'var(--space-4)' }}>
             Droply is installed. It runs in its own window, like a normal app.
           </p>
         )}
