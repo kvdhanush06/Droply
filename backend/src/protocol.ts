@@ -31,6 +31,8 @@ export const ERROR_CODES = [
   'PEER_NOT_FOUND',
   'SERVER_SHUTTING_DOWN',
   'NAME_EXISTS',
+  'INVITATION_REQUIRED',
+  'INVITATION_FORBIDDEN',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -41,6 +43,7 @@ export interface RoomCreatedMessage {
   peerId: string;
   expiresAt: number;
   deviceNames: string[]; // All device names in the room (including self)
+  invitationToken: string;
 }
 
 export interface RoomJoinedMessage {
@@ -50,6 +53,12 @@ export interface RoomJoinedMessage {
   peers: string[];
   deviceNames: Record<string, string>; // peerId -> deviceName (serializable)
   expiresAt: number;
+}
+
+export interface InvitationRotatedMessage {
+  type: 'invitation-rotated';
+  roomId: string;
+  invitationToken: string;
 }
 
 export interface PeerJoinedMessage {
@@ -92,6 +101,7 @@ export interface ErrorMessage {
 export type ServerMessage =
   | RoomCreatedMessage
   | RoomJoinedMessage
+  | InvitationRotatedMessage
   | PeerJoinedMessage
   | PeerLeftMessage
   | SignalMessage
@@ -108,6 +118,7 @@ export interface ValidCreateRoom {
 export interface ValidJoinRoom {
   kind: 'join-room';
   roomId: string;
+  invitationToken: string;
   /** User-chosen device name; enforced unique per room by the server. */
   deviceName?: string;
 }
@@ -119,7 +130,11 @@ export interface ValidSignal {
   candidate?: unknown;
 }
 
-export type ValidClientMessage = ValidCreateRoom | ValidJoinRoom | ValidSignal;
+export interface ValidRotateInvitation {
+  kind: 'rotate-invitation';
+}
+
+export type ValidClientMessage = ValidCreateRoom | ValidJoinRoom | ValidSignal | ValidRotateInvitation;
 
 const PEER_ID_PATTERN = /^[A-Za-z0-9]{12}$/;
 
@@ -185,9 +200,11 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
     .object({
       type: z.literal('join-room'),
       roomId: z.string(),
+      invitationToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
       deviceName: deviceNameSchema.optional(),
     })
     .strict(),
+  z.object({ type: z.literal('rotate-invitation') }).strict(),
   z
     .object({
       type: z.literal('signal'),
@@ -249,6 +266,13 @@ export function parseClientMessage(
       return { ok: true, message: { kind: 'create-room', ...(checked.data.deviceName ? { deviceName: checked.data.deviceName } : {}) } };
 
     case 'join-room': {
+      if (!checked.data.invitationToken) {
+        return {
+          ok: false,
+          code: 'INVITATION_REQUIRED',
+          message: 'Join with a valid Droply invitation link.',
+        };
+      }
       const roomId = normalizeRoomId(checked.data.roomId);
       if (roomId === null) {
         return { ok: false, code: 'PROTOCOL_ERROR', message: 'The room code is not valid.' };
@@ -258,6 +282,7 @@ export function parseClientMessage(
         message: {
           kind: 'join-room',
           roomId,
+          invitationToken: checked.data.invitationToken,
           ...(checked.data.deviceName ? { deviceName: checked.data.deviceName } : {}),
         },
       };
@@ -282,6 +307,9 @@ export function parseClientMessage(
       if (payload.data.candidate !== undefined) signal.candidate = payload.data.candidate;
       return { ok: true, message: signal };
     }
+
+    case 'rotate-invitation':
+      return { ok: true, message: { kind: 'rotate-invitation' } };
   }
 }
 

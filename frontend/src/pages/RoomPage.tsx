@@ -84,6 +84,7 @@ function JoinInterstitial({
   roomId,
   deviceName,
   currentRoomId,
+  invitationAvailable,
   onJoin,
   onLeaveAndJoin,
   onRename,
@@ -91,6 +92,7 @@ function JoinInterstitial({
   roomId: string;
   deviceName: string;
   currentRoomId: string | null;
+  invitationAvailable: boolean;
   onJoin: () => void;
   onLeaveAndJoin: () => void;
   onRename: (name: string) => void;
@@ -115,16 +117,21 @@ function JoinInterstitial({
           if the name is already taken you can pick another before connecting.
         </p>
       )}
+      {!invitationAvailable && (
+        <p role="alert" style={{ color: 'var(--danger)' }}>
+          A room code alone cannot join. Ask the room owner to share the current invitation link or QR code.
+        </p>
+      )}
       {changing ? (
         <NameConflictForm currentName={deviceName} onSave={onRename} />
       ) : (
         <div className="share-row" style={{ justifyContent: 'flex-start' }}>
           {inAnotherRoom ? (
-            <button type="button" className="btn btn-primary" onClick={onLeaveAndJoin}>
+            <button type="button" className="btn btn-primary" onClick={onLeaveAndJoin} disabled={!invitationAvailable}>
               Leave room {currentRoomId} &amp; join {roomId}
             </button>
           ) : (
-            <button type="button" className="btn btn-primary" onClick={onJoin}>
+            <button type="button" className="btn btn-primary" onClick={onJoin} disabled={!invitationAvailable}>
               Join as {deviceName}
             </button>
           )}
@@ -208,8 +215,8 @@ function DeviceKindIcon({ kind, size = 16 }: { kind: DeviceKind | null; size?: n
 export function RoomPage() {
   const { roomId: rawParam } = useParams<{ roomId: string }>();
   const roomId = rawParam ? normalizeRoomCode(rawParam) : null;
-  // Room links are invitation links: the code in the URL is the only thing
-  // that grants access, so it must not leak into a referrer or a share.
+  // The room code is only a locator. The high-entropy invite is kept in the
+  // URL fragment so browsers never send it in HTTP requests or referrers.
   usePageMeta({
     title: roomId ? `Room ${roomId}` : 'Room',
     description: 'A private Droply transfer room. Files move directly between the devices in this room.',
@@ -221,6 +228,11 @@ export function RoomPage() {
   const notifiedTransfers = useRef(new Set<string>());
   const lastErrorRef = useRef<string | null>(null);
   const [zipEnabled, setZipEnabled] = useState(false);
+  const [invitationToken] = useState(() => {
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const token = hashParams.get('invite');
+    return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
+  });
   const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [passwordFiles, setPasswordFiles] = useState<File[] | null>(null);
   const [concurrency, setConcurrency] = useState(session.getConcurrentTransfers());
@@ -345,10 +357,22 @@ export function RoomPage() {
 
   const repeatInputRef = useRef<HTMLInputElement>(null);
 
+  const activeInvitation = snapshot.invitationToken ?? invitationToken;
   const roomUrl = useMemo(
-    () => (snapshot.roomId ? `${window.location.origin}/room/${snapshot.roomId}` : ''),
-    [snapshot.roomId],
+    () =>
+      snapshot.roomId && activeInvitation
+        ? `${window.location.origin}/room/${snapshot.roomId}#invite=${encodeURIComponent(activeInvitation)}`
+        : '',
+    [snapshot.roomId, activeInvitation],
   );
+
+  useEffect(() => {
+    if (!snapshot.roomId || !snapshot.invitationToken) return;
+    const expectedHash = `#invite=${encodeURIComponent(snapshot.invitationToken)}`;
+    if (window.location.hash !== expectedHash) {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${expectedHash}`);
+    }
+  }, [snapshot.roomId, snapshot.invitationToken]);
 
   if (!roomId) {
     return (
@@ -377,11 +401,12 @@ export function RoomPage() {
         roomId={roomId}
         deviceName={snapshot.deviceName}
         currentRoomId={snapshot.roomId}
-        onJoin={() => session.joinRoom(roomId)}
-        onLeaveAndJoin={() => session.joinRoom(roomId)}
+        invitationAvailable={invitationToken !== null || snapshot.invitationToken !== null}
+        onJoin={() => session.joinRoom(roomId, invitationToken ?? snapshot.invitationToken)}
+        onLeaveAndJoin={() => session.joinRoom(roomId, invitationToken ?? snapshot.invitationToken)}
         onRename={(name) => {
           session.setDeviceName(name);
-          session.joinRoom(roomId);
+          session.joinRoom(roomId, invitationToken ?? snapshot.invitationToken);
         }}
       />
     );
@@ -403,7 +428,7 @@ export function RoomPage() {
           currentName={snapshot.deviceName}
           onSave={(name) => {
             session.setDeviceName(name);
-            session.joinRoom(roomId);
+            session.joinRoom(roomId, invitationToken ?? snapshot.invitationToken);
           }}
         />
       </section>
@@ -523,7 +548,7 @@ export function RoomPage() {
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => session.joinRoom(roomId)}
+              onClick={() => session.joinRoom(roomId, invitationToken ?? snapshot.invitationToken)}
             >
               Try again
             </button>
@@ -759,7 +784,7 @@ export function RoomPage() {
               </h2>
               <QrCode value={roomUrl} fallbackText={snapshot.roomId} />
               <p className="hint" style={{ margin: 0 }}>
-                Scan with another device, or share the code:
+                Scan the QR or share the invitation link. The code below is only a reference and cannot authorize a join by itself:
               </p>
               <p className="room-code" style={{ margin: 0 }}>
                 {snapshot.roomId}
@@ -777,6 +802,19 @@ export function RoomPage() {
                   </button>
                 )}
               </div>
+              <p className="hint" style={{ margin: 'var(--space-2) 0 0' }}>
+                Anyone in this room can replace the invitation. Old links stop working; connected devices stay connected.
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                onClick={() => {
+                  if (!session.rotateInvitation()) notify('error', 'Could not refresh the invitation. Check the room connection and try again.');
+                }}
+                disabled={snapshot.status === 'reconnecting' || snapshot.status === 'connecting'}
+              >
+                Refresh invitation link
+              </button>
             </section>
           )}
 

@@ -21,6 +21,8 @@ const ERROR_CODES = new Set([
   'PEER_NOT_FOUND',
   'SERVER_SHUTTING_DOWN',
   'NAME_EXISTS',
+  'INVITATION_REQUIRED',
+  'INVITATION_FORBIDDEN',
 ]);
 
 const PEER_ID_PATTERN = /^[A-Za-z0-9]{12}$/;
@@ -35,11 +37,13 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
     case 'room-created':
       if (typeof msg.roomId !== 'string' || !isRoomCode(msg.roomId)) return null;
       if (typeof msg.peerId !== 'string' || !PEER_ID_PATTERN.test(msg.peerId)) return null;
+      if (typeof msg.invitationToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(msg.invitationToken)) return null;
       return {
         type: 'room-created',
         roomId: msg.roomId,
         peerId: msg.peerId,
         expiresAt: typeof msg.expiresAt === 'number' ? msg.expiresAt : 0,
+        invitationToken: msg.invitationToken,
         deviceNames: Array.isArray(msg.deviceNames)
           ? msg.deviceNames
               .map((n) => (typeof n === 'string' ? sanitizeDeviceName(n) : null))
@@ -69,6 +73,11 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
         deviceNames,
       };
     }
+
+    case 'invitation-rotated':
+      if (typeof msg.roomId !== 'string' || !isRoomCode(msg.roomId)) return null;
+      if (typeof msg.invitationToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(msg.invitationToken)) return null;
+      return { type: 'invitation-rotated', roomId: msg.roomId, invitationToken: msg.invitationToken };
 
     case 'peer-joined':
       if (typeof msg.peerId !== 'string' || !PEER_ID_PATTERN.test(msg.peerId)) return null;

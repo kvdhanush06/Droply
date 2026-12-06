@@ -90,13 +90,21 @@ export function HomePage() {
   const submitJoin = (event: FormEvent) => {
     event.preventDefault();
     if (!saveDeviceName()) return;
-    const code = normalizeRoomCode(joinCode);
-    if (!code) {
-      setJoinError('Enter the 8-character room code shown on the other device.');
+    let inviteUrl: URL;
+    try {
+      inviteUrl = new URL(joinCode.trim());
+    } catch {
+      inviteUrl = new URL('/', window.location.origin);
+    }
+    const routeMatch = inviteUrl.pathname.match(/^\/room\/([^/]+)\/?$/);
+    const code = routeMatch ? normalizeRoomCode(routeMatch[1]!) : null;
+    const invitationToken = new URLSearchParams(inviteUrl.hash.slice(1)).get('invite');
+    if (!code || !invitationToken || !/^[A-Za-z0-9_-]{43}$/.test(invitationToken)) {
+      setJoinError('Paste the full Droply invitation link or scan its QR code. A room code alone is only a reference.');
       return;
     }
     setJoinError(null);
-    navigate(`/room/${code}`);
+    navigate(`/room/${code}#invite=${encodeURIComponent(invitationToken)}`);
   };
 
   const onInstall = async () => {
@@ -123,7 +131,7 @@ export function HomePage() {
           Send files. <span className="highlight">Directly</span> between your devices.
         </h1>
         <p className="hero-sub">
-          Open Droply, create a room, scan the code with your other device — and drop files or text
+          Open Droply, create a room, scan the invitation QR with your other device — and drop files or text
           straight across. No uploads, no accounts, no cloud storage.
         </p>
         <div className="device-name-box">
@@ -179,18 +187,17 @@ export function HomePage() {
 
         <form className="join-box" style={{ marginTop: 'var(--space-6)' }} onSubmit={submitJoin}>
           <label className="visually-hidden" htmlFor="join-code">
-            Room code
+            Invitation link
           </label>
           <input
             id="join-code"
             className="input"
-            placeholder="Enter the room code here"
+            placeholder="Paste the Droply invitation link"
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value)}
             autoComplete="off"
             autoCapitalize="characters"
             spellCheck={false}
-            maxLength={12}
           />
           <button type="submit" className="btn btn-outline" disabled={!supported || !hasDeviceName}>
             <LogIn size={16} aria-hidden /> Join

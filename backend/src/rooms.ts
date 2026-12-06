@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { generateRoomId } from './roomId.js';
 import { PEER_ID_LENGTH } from './protocol.js';
 import type { Logger } from './logger.js';
@@ -11,6 +11,7 @@ export interface Room {
   lastActivityAt: number;
   expiresAt: number;
   peers: Map<string, string>; // peerId -> deviceName
+  invitationTokenHash: Buffer;
 }
 
 export interface RoomManagerOptions {
@@ -78,7 +79,7 @@ export class RoomManager {
     return id;
   }
 
-  createRoom(peerId: string, deviceName: string): Room | null {
+  createRoom(peerId: string, deviceName: string, invitationToken: string): Room | null {
     if (this.rooms.size >= this.maxRooms) {
       this.logger.warn('room_limit_reached', { rooms: this.rooms.size });
       return null;
@@ -97,6 +98,7 @@ export class RoomManager {
       lastActivityAt: now,
       expiresAt: now + this.ttlMs,
       peers: new Map([[peerId, deviceName]]),
+      invitationTokenHash: createHash('sha256').update(invitationToken).digest(),
     };
     this.rooms.set(id, room);
     if (this.stats) this.stats.roomsCreated += 1;
@@ -117,9 +119,12 @@ export class RoomManager {
     return false;
   }
 
-  joinRoom(roomId: string, peerId: string, deviceName: string): JoinResult {
+  joinRoom(roomId: string, peerId: string, deviceName: string, invitationToken: string): JoinResult {
     const room = this.rooms.get(roomId);
     if (!room) return 'not-found';
+    if (!/^[A-Za-z0-9_-]{43}$/.test(invitationToken)) return 'not-found';
+    const candidateHash = createHash('sha256').update(invitationToken).digest();
+    if (!timingSafeEqual(room.invitationTokenHash, candidateHash)) return 'not-found';
 
     // Device names must be unique within a room (checked case-insensitively).
     // Evaluated before the capacity check so the conflict is always what the
@@ -134,6 +139,16 @@ export class RoomManager {
     this.touch(room);
     this.logger.info('room_joined', { room: roomId, peers: room.peers.size });
     return 'ok';
+  }
+
+  /** Replaces the room invite capability. Any current member may revoke links. */
+  rotateInvitation(roomId: string, requesterPeerId: string, invitationToken: string): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.peers.has(requesterPeerId)) return false;
+    if (!/^[A-Za-z0-9_-]{43}$/.test(invitationToken)) return false;
+    room.invitationTokenHash = createHash('sha256').update(invitationToken).digest();
+    this.touch(room);
+    return true;
   }
 
   leaveRoom(roomId: string, peerId: string): { remaining: string[]; remainingNames: Map<string, string> } | null {

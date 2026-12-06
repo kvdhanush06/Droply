@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -233,6 +234,12 @@ export class SignalingServer {
           return false;
         }
         return true;
+      case 'rotate-invitation':
+        if (state.roomId === null || state.peerId === null) {
+          this.send(state, { type: 'error', code: 'NOT_IN_ROOM', message: 'Join a room before rotating its invitation.' });
+          return false;
+        }
+        return true;
       case 'signal': {
         if (state.roomId === null || state.peerId === null) {
           this.send(state, { type: 'error', code: 'NOT_IN_ROOM', message: 'Join a room before exchanging signals.' });
@@ -254,10 +261,13 @@ export class SignalingServer {
         this.onCreateRoom(state, message.deviceName);
         return;
       case 'join-room':
-        this.onJoinRoom(state, message.roomId, message.deviceName);
+        this.onJoinRoom(state, message.roomId, message.invitationToken, message.deviceName);
         return;
       case 'signal':
         this.onSignal(state, message);
+        return;
+      case 'rotate-invitation':
+        this.onRotateInvitation(state);
         return;
     }
   }
@@ -273,7 +283,8 @@ export class SignalingServer {
     }
     const peerId = this.rooms.generatePeerId();
     const name = deviceName ?? 'Unknown Device';
-    const room = this.rooms.createRoom(peerId, name);
+    const invitationToken = randomBytes(32).toString('base64url');
+    const room = this.rooms.createRoom(peerId, name, invitationToken);
     if (!room) {
       this.send(state, { type: 'error', code: 'ROOM_LIMIT_REACHED', message: 'The server is busy. Please try again shortly.' });
       return;
@@ -283,10 +294,33 @@ export class SignalingServer {
     state.deviceName = name;
     this.byPeer.set(peerId, state);
     const deviceNames = [...room.peers.values()];
-    this.send(state, { type: 'room-created', roomId: room.id, peerId, expiresAt: room.expiresAt, deviceNames });
+    this.send(state, {
+      type: 'room-created',
+      roomId: room.id,
+      peerId,
+      expiresAt: room.expiresAt,
+      deviceNames,
+      invitationToken,
+    });
   }
 
-  private onJoinRoom(state: ClientState, roomId: string, deviceName?: string): void {
+  private onRotateInvitation(state: ClientState): void {
+    if (state.roomId === null || state.peerId === null) return;
+    const invitationToken = randomBytes(32).toString('base64url');
+    if (!this.rooms.rotateInvitation(state.roomId, state.peerId, invitationToken)) {
+      this.send(state, { type: 'error', code: 'INVITATION_FORBIDDEN', message: 'Only a current room member can rotate its invitation.' });
+      return;
+    }
+    const room = this.rooms.getRoom(state.roomId);
+    if (!room) return;
+    const rotation: ServerMessage = { type: 'invitation-rotated', roomId: state.roomId, invitationToken };
+    for (const peerId of room.peers.keys()) {
+      const peer = this.byPeer.get(peerId);
+      if (peer) this.send(peer, rotation);
+    }
+  }
+
+  private onJoinRoom(state: ClientState, roomId: string, invitationToken: string, deviceName?: string): void {
     if (state.roomId !== null) {
       this.send(state, { type: 'error', code: 'ALREADY_IN_ROOM', message: 'Leave the current room before joining a new one.' });
       return;
@@ -297,9 +331,13 @@ export class SignalingServer {
     }
     const name = deviceName ?? 'Unknown Device';
     const peerId = this.rooms.generatePeerId();
-    const result = this.rooms.joinRoom(roomId, peerId, name);
+    const result = this.rooms.joinRoom(roomId, peerId, name, invitationToken);
     if (result === 'not-found') {
-      this.send(state, { type: 'error', code: 'ROOM_NOT_FOUND', message: 'No room with that code exists. It may have expired.' });
+      this.send(state, {
+        type: 'error',
+        code: 'ROOM_NOT_FOUND',
+        message: 'This invitation is invalid or the room has expired. Ask for a current invitation link.',
+      });
       return;
     }
     if (result === 'name-exists') {

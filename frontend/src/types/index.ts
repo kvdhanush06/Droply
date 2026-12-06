@@ -17,7 +17,8 @@ export interface ServerPublicConfig {
 /** Messages accepted by the signaling server (client -> server). */
 export type SignalingOutgoing =
   | { type: 'create-room'; deviceName?: string }
-  | { type: 'join-room'; roomId: string; deviceName?: string }
+  | { type: 'join-room'; roomId: string; invitationToken: string; deviceName?: string }
+  | { type: 'rotate-invitation' }
   | { type: 'signal'; to: string; sdp?: string; candidate?: RTCIceCandidateInit | null };
 
 export type SignalingErrorCode =
@@ -33,11 +34,14 @@ export type SignalingErrorCode =
   | 'UNKNOWN_PEER'
   | 'PEER_NOT_FOUND'
   | 'SERVER_SHUTTING_DOWN'
-  | 'NAME_EXISTS';
+  | 'NAME_EXISTS'
+  | 'INVITATION_REQUIRED'
+  | 'INVITATION_FORBIDDEN';
 
 /** Messages sent by the signaling server (server -> client). */
 export type SignalingIncoming =
-  | { type: 'room-created'; roomId: string; peerId: string; expiresAt: number; deviceNames?: string[] }
+  | { type: 'room-created'; roomId: string; peerId: string; expiresAt: number; invitationToken: string; deviceNames?: string[] }
+  | { type: 'invitation-rotated'; roomId: string; invitationToken: string }
   | { type: 'room-joined'; roomId: string; peerId: string; peers: string[]; expiresAt: number; deviceNames?: Record<string, string> }
   | { type: 'peer-joined'; peerId: string; deviceName?: string }
   | { type: 'peer-left'; peerId: string }

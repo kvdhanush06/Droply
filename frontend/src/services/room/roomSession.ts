@@ -26,6 +26,7 @@ import { MAX_CONVERSATION_ENTRIES, clearStoredConversation, loadConversation, sa
 export interface RoomSnapshot {
   status: RoomStatus;
   roomId: string | null;
+  invitationToken: string | null;
   selfPeerId: string | null;
   /** This device's display name; required before creating or joining a room. */
   deviceName: string | null;
@@ -83,6 +84,7 @@ function isTerminalStatus(status: TransferItem['status']): status is HistoryEntr
 const INITIAL_SNAPSHOT: RoomSnapshot = {
   status: 'idle',
   roomId: null,
+  invitationToken: null,
   selfPeerId: null,
   deviceName: loadDeviceName(),
   peers: [],
@@ -116,7 +118,7 @@ export class RoomSession {
   private readonly listeners = new Set<Listener>();
   private disposed = false;
   private snapshot: RoomSnapshot = INITIAL_SNAPSHOT;
-  private pendingInitial: { type: 'create-room' } | { type: 'join-room'; roomId: string } | null = null;
+  private pendingInitial: { type: 'create-room' } | { type: 'join-room'; roomId: string; invitationToken: string } | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
@@ -200,13 +202,24 @@ export class RoomSession {
     this.connectSignaling();
   }
 
-  joinRoom(roomId: string): void {
+  /** Replaces the shared join capability; existing peer connections stay active. */
+  rotateInvitation(): boolean {
+    if (!this.snapshot.roomId || !this.signaling?.isOpen()) return false;
+    return this.signaling.send({ type: 'rotate-invitation' });
+  }
+
+  joinRoom(roomId: string, invitationToken: string | null): void {
     if (!this.snapshot.deviceName) {
       this.setSnapshot({ errorMessage: 'Name this device before joining a room.' });
       return;
     }
+    if (!invitationToken || !/^[A-Za-z0-9_-]{43}$/.test(invitationToken)) {
+      this.setSnapshot({ errorMessage: 'A valid invitation link is required to join. Ask the room owner to share the latest link or QR code.' });
+      return;
+    }
     this.reset();
-    this.pendingInitial = { type: 'join-room', roomId };
+    this.setSnapshot({ invitationToken });
+    this.pendingInitial = { type: 'join-room', roomId, invitationToken };
     this.connectSignaling();
   }
 
@@ -246,7 +259,12 @@ export class RoomSession {
     // fresh room id and strand the other members).
     let effective = initial;
     if (initial && this.snapshot.roomId !== null) {
-      effective = { type: 'join-room', roomId: this.snapshot.roomId };
+      const invitationToken = this.snapshot.invitationToken;
+      if (!invitationToken) {
+        this.failSession('The room invitation expired. Ask the room owner to share a new link.');
+        return;
+      }
+      effective = { type: 'join-room', roomId: this.snapshot.roomId, invitationToken };
       this.rejoining = true;
     }
     // The device name travels with create/join so the server can enforce
@@ -306,12 +324,19 @@ export class RoomSession {
         this.setSnapshot({
           status: 'waiting',
           roomId: message.roomId,
+          invitationToken: message.invitationToken,
           selfPeerId: message.peerId,
           expiresAt: message.expiresAt || null,
           deviceNamesInRoom: message.deviceNames ? { [message.peerId]: message.deviceNames[0] || 'Unknown Device' } : {},
           nameConflictError: null,
           zipProgress: {},
         });
+        return;
+
+      case 'invitation-rotated':
+        if (message.roomId === this.snapshot.roomId) {
+          this.setSnapshot({ invitationToken: message.invitationToken, errorMessage: null });
+        }
         return;
 
       case 'room-joined': {
