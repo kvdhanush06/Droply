@@ -54,6 +54,7 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
     case 'room-joined': {
       if (typeof msg.roomId !== 'string' || !isRoomCode(msg.roomId)) return null;
       if (typeof msg.peerId !== 'string' || !PEER_ID_PATTERN.test(msg.peerId)) return null;
+      if (typeof msg.ownerPeerId !== 'string' || !PEER_ID_PATTERN.test(msg.ownerPeerId)) return null;
       const peers = Array.isArray(msg.peers)
         ? msg.peers.filter((p): p is string => typeof p === 'string' && PEER_ID_PATTERN.test(p))
         : [];
@@ -68,6 +69,7 @@ export function validateServerMessage(raw: unknown): SignalingIncoming | null {
         type: 'room-joined',
         roomId: msg.roomId,
         peerId: msg.peerId,
+        ownerPeerId: msg.ownerPeerId,
         peers,
         expiresAt: typeof msg.expiresAt === 'number' ? msg.expiresAt : 0,
         deviceNames,

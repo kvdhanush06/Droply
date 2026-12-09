@@ -2,6 +2,8 @@ import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 
 /** Files are fed to the compressor in slices of this size. */
 const ZIP_SLICE_BYTES = 8 * 1024 * 1024;
+/** Bound the compressed archive retained in memory before it is sent. */
+export const MAX_ZIP_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 /** Yields to the event loop so the page stays responsive between slices. */
 const yieldToEvent = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -46,8 +48,8 @@ function uniqueName(used: Set<string>, name: string): string {
  * call inside a Web Worker - which is where the transfer engine runs it. On
  * the main-thread fallback the yields between slices keep the page alive.
  *
- * The compressed output is still accumulated before it is handed back, since
- * a Blob has to be complete to be sent.
+ * The compressed output is accumulated before it is handed back, since a Blob
+ * has to be complete to be sent. A hard output cap bounds this retained memory.
  */
 export async function zipFilesWithProgress(
   files: File[],
@@ -58,6 +60,7 @@ export async function zipFilesWithProgress(
   assertZipInput(files, names);
 
   const outputChunks: Uint8Array[] = [];
+  let outputBytes = 0;
   let compressionError: Error | null = null;
   let resolveZipFinished!: () => void;
   const zipFinished = new Promise<void>((resolve) => {
@@ -69,7 +72,14 @@ export async function zipFilesWithProgress(
       resolveZipFinished();
       return;
     }
-    if (!compressionError && data.length > 0) outputChunks.push(data);
+    if (!compressionError && data.length > 0) {
+      if (outputBytes + data.byteLength > MAX_ZIP_OUTPUT_BYTES) {
+        compressionError = new Error('The compressed folder exceeds Droply’s 256 MiB in-memory ZIP limit. Send fewer or smaller files, or turn off Zip before sending.');
+      } else {
+        outputChunks.push(data);
+        outputBytes += data.byteLength;
+      }
+    }
     if (isFinalChunk) resolveZipFinished();
   });
 
@@ -85,6 +95,7 @@ export async function zipFilesWithProgress(
       zipEntryStream.push(bytes, false);
       // Release the slice and let timers/IO interleave between pushes.
       await yieldToEvent();
+      if (compressionError) throw compressionError;
     }
     zipEntryStream.push(new Uint8Array(0), true);
     onProgress?.(index + 1, files.length);

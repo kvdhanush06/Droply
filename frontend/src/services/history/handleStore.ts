@@ -39,7 +39,7 @@ export async function putHandle(id: string, handle: FileSystemFileHandle): Promi
       // Bound the store: drop the oldest entry when over budget.
       const countRequest = store.count();
       countRequest.onsuccess = () => {
-        if (countRequest.result > MAX_HANDLES) {
+        if (countRequest.result >= MAX_HANDLES) {
           const cursorRequest = store.openCursor();
           cursorRequest.onsuccess = () => {
             const cursor = cursorRequest.result;
@@ -89,6 +89,25 @@ export async function deleteHandle(id: string): Promise<void> {
     db.close();
   } catch {
     /* ignore */
+  }
+}
+
+/** Removes every saved file handle when the user clears or disables history. */
+export async function clearHandles(): Promise<boolean> {
+  if (!dbAvailable()) return true;
+  try {
+    const db = await openDb();
+    const succeeded = await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).clear();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    });
+    db.close();
+    return succeeded;
+  } catch {
+    return false;
   }
 }
 

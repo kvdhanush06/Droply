@@ -4,6 +4,8 @@ services:
     runtime: node
     plan: free
     region: singapore
+    # Rooms and rate-limit buckets live in process memory; do not scale this service horizontally.
+    numInstances: 1
     branch: main
     autoDeploy: true
 

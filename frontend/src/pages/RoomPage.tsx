@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Copy, Share2, Users, Wifi, WifiOff, Home, MonitorSmartphone, KeyRound, Archive, Pause, Play, X, RotateCcw, Activity, ShieldCheck, Laptop, Smartphone, Tablet, Monitor } from 'lucide-react';
 import { RoomCountdown } from '../components/RoomCountdown';
 import { ConnectionDiagnosticsPanel } from '../components/ConnectionDiagnosticsPanel';
+import { CustomSelect } from '../components/CustomSelect';
 import { MAX_CONCURRENT_TRANSFERS } from '../services/transfer/constants';
 import { useRoomSession } from '../hooks/useRoomSession';
 import { normalizeRoomCode } from '../utils/roomCode';
@@ -221,6 +222,7 @@ export function RoomPage() {
     title: roomId ? `Room ${roomId}` : 'Room',
     description: 'A private Droply transfer room. Files move directly between the devices in this room.',
     path: '/room',
+    noIndex: true,
   });
   const { session, snapshot } = useRoomSession();
   const navigate = useNavigate();
@@ -238,6 +240,7 @@ export function RoomPage() {
   const [concurrency, setConcurrency] = useState(session.getConcurrentTransfers());
   /** null = every connected device; otherwise the chosen peer id. */
   const [sendTarget, setSendTarget] = useState<string | null>(null);
+  const [connectionDetailsOpen, setConnectionDetailsOpen] = useState(false);
   /** Batches whose password is being verified right now (receiver side). */
   const [verifyingBatches, setVerifyingBatches] = useState<string[]>([]);
 
@@ -250,14 +253,6 @@ export function RoomPage() {
   const hasPendingTransfers = snapshot.transfers.some(
     (transfer) => transfer.status === 'active' || transfer.status === 'queued',
   );
-
-  // A room URL never auto-joins: the interstitial below confirms the room and
-  // the device name first, so a name conflict surfaces the moment the user
-  // commits to joining — never after a phantom navigation or a refresh.
-  // Entering this page also clears a stale name-conflict from another room.
-  useEffect(() => {
-    if (snapshot.nameConflictError !== null) session.clearNameConflict();
-  }, [roomId, session, snapshot.nameConflictError]);
 
   // Notify on completed / failed transfers (once per transfer).
   useEffect(() => {
@@ -444,12 +439,6 @@ export function RoomPage() {
     notify(ok ? 'success' : 'error', ok ? 'Room link copied.' : 'Could not copy the link.');
   };
 
-  const copyCode = async () => {
-    if (!snapshot.roomId) return;
-    const ok = await copyTextToClipboard(snapshot.roomId);
-    notify(ok ? 'success' : 'error', ok ? 'Room code copied.' : 'Could not copy the code.');
-  };
-
   const share = async () => {
     const shared = await shareLink('Join my Droply room', 'Send files directly between our devices.', roomUrl);
     if (!shared) await copyLink();
@@ -495,7 +484,6 @@ export function RoomPage() {
   const confirmPasswordSend = (password: string) => {
     const files = passwordFiles;
     setPasswordFiles(null);
-    setPasswordEnabled(false);
     if (files && files.length > 0) {
       if (zipEnabled) notify('info', 'Preparing your archive — the transfer starts automatically.');
       void session.sendFiles(files, {
@@ -664,21 +652,16 @@ export function RoomPage() {
               <label className="label" htmlFor="send-target">
                 Send to
               </label>
-              <select
+              <CustomSelect
                 id="send-target"
-                className="input select-sm"
+                className="select-sm"
                 value={sendTarget ?? ''}
-                onChange={(event) => setSendTarget(event.target.value === '' ? null : event.target.value)}
-              >
-                <option value="">All devices</option>
-                {snapshot.peers
+                ariaLabel="Transfer destination"
+                onChange={(value) => setSendTarget(value === '' ? null : value)}
+                options={[{ value: '', label: 'All devices' }, ...snapshot.peers
                   .filter((peer) => peer.state === 'connected')
-                  .map((peer) => (
-                    <option key={peer.peerId} value={peer.peerId}>
-                      {peer.name ?? `Device ${shortPeerId(peer.peerId)}`}
-                    </option>
-                  ))}
-              </select>
+                  .map((peer) => ({ value: peer.peerId, label: peer.name ?? `Device ${shortPeerId(peer.peerId)}` }))]}
+              />
             </div>
           )}
           <DropZone
@@ -703,24 +686,24 @@ export function RoomPage() {
                 </h2>
                 <div className="transfer-toolbar">
                   <label className="hint" htmlFor="concurrency-select">
-                    Simultaneous
+                    Simultaneous files (1–3)
                   </label>
-                  <select
+                  <CustomSelect
                     id="concurrency-select"
-                    className="input select-sm"
-                    value={concurrency}
-                    onChange={(event) => {
-                      const nextConcurrency = Number(event.target.value);
+                    className="select-sm"
+                    value={String(concurrency)}
+                    ariaLabel="Simultaneous files sent to each device"
+                    onChange={(value) => {
+                      const nextConcurrency = Number(value);
                       setConcurrency(nextConcurrency);
                       session.setConcurrentTransfers(nextConcurrency);
                     }}
-                  >
-                    {Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, index) => index + 1).map((concurrencyLimit) => (
-                      <option key={concurrencyLimit} value={concurrencyLimit}>
-                        {concurrencyLimit}
-                      </option>
-                    ))}
-                  </select>
+                    options={Array.from({ length: MAX_CONCURRENT_TRANSFERS }, (_, index) => {
+                      const value = String(index + 1);
+                      return { value, label: value };
+                    })}
+                  />
+                  <span className="visually-hidden">Maximum files sent in parallel to each device; the default is two.</span>
                   {hasActiveOutgoingTransfers && (
                     <button
                       type="button"
@@ -750,7 +733,7 @@ export function RoomPage() {
                   )}
                 </div>
               </div>
-              <ul className="transfer-list">
+              <ul className="transfer-list transfer-list-scroll">
                 {snapshot.transfers.map((item) => (
                   <TransferItemCard
                     key={item.transferId}
@@ -761,7 +744,7 @@ export function RoomPage() {
                     onResume={(id) => session.resumeTransfer(id)}
                     onRetry={(id) => {
                       if (!session.retryTransfer(id)) {
-                        notify('error', 'Could not retry — the receiving device is not connected.');
+                        notify('error', 'Could not resend. The receiving device may be disconnected, or this transfer is no longer available to resend.');
                       }
                     }}
                     onDismiss={(id) => session.dismissTransfer(id)}
@@ -797,9 +780,6 @@ export function RoomPage() {
                 <button type="button" className="btn btn-sm btn-outline" onClick={() => void copyLink()}>
                   <Copy size={14} aria-hidden /> Copy link
                 </button>
-                <button type="button" className="btn btn-sm btn-outline" onClick={() => void copyCode()}>
-                  <Copy size={14} aria-hidden /> Copy code
-                </button>
                 {canShare() && (
                   <button type="button" className="btn btn-sm btn-outline" onClick={() => void share()}>
                     <Share2 size={14} aria-hidden /> Share
@@ -807,7 +787,7 @@ export function RoomPage() {
                 )}
               </div>
               <p className="hint" style={{ margin: 'var(--space-2) 0 0' }}>
-                Anyone in this room can replace the invitation. Old links stop working; connected devices stay connected.
+                Only the person who created this room can replace the invitation. Old links stop working; connected devices stay connected.
               </p>
               <button
                 type="button"
@@ -815,7 +795,7 @@ export function RoomPage() {
                 onClick={() => {
                   if (!session.rotateInvitation()) notify('error', 'Could not refresh the invitation. Check the room connection and try again.');
                 }}
-                disabled={snapshot.status === 'reconnecting' || snapshot.status === 'connecting'}
+                disabled={snapshot.status === 'reconnecting' || snapshot.status === 'connecting' || snapshot.selfPeerId !== snapshot.ownerPeerId}
               >
                 Refresh invitation link
               </button>
@@ -870,18 +850,26 @@ export function RoomPage() {
               Rooms hold up to 4 devices — an intentional limit that keeps the direct mesh fast and
               reliable.
             </p>
-            <details className="diag-details" style={{ marginTop: 'var(--space-3)' }}>
-              <summary style={{ cursor: 'pointer' }}>
+            <section className="diag-details" style={{ marginTop: 'var(--space-3)' }}>
+              <button
+                type="button"
+                className="diag-disclosure"
+                aria-expanded={connectionDetailsOpen}
+                aria-controls="connection-details-panel"
+                onClick={() => setConnectionDetailsOpen((open) => !open)}
+              >
                 <Activity size={14} aria-hidden style={{ verticalAlign: '-2px', marginRight: 6 }} />
                 Connection details
-              </summary>
-              <ConnectionDiagnosticsPanel session={session} peers={snapshot.peers} />
-              {snapshot.reconnectAttempts > 0 && (
-                <p className="hint" style={{ marginTop: 'var(--space-2)' }}>
-                  Signaling reconnect attempt {snapshot.reconnectAttempts} of 6.
-                </p>
-              )}
-            </details>
+              </button>
+              {connectionDetailsOpen && <div id="connection-details-panel">
+                <ConnectionDiagnosticsPanel session={session} peers={snapshot.peers} />
+                {snapshot.reconnectAttempts > 0 && (
+                  <p className="hint" style={{ marginTop: 'var(--space-2)' }}>
+                    Signaling reconnect attempt {snapshot.reconnectAttempts} of 6.
+                  </p>
+                )}
+              </div>}
+            </section>
           </section>
 
           <HistoryPanel onSendAgain={(entry) => void handleSendAgain(entry)} />

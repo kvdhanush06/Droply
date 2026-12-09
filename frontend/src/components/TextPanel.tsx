@@ -72,8 +72,7 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: TextPanel
     }
   };
 
-  const pasteAndSend = async () => {
-    if (disabled) return;
+  const pasteFromClipboard = async () => {
     const result = await readClipboardText();
     if (!result.ok) {
       notify('error', clipboardErrorMessage(result.reason));
@@ -84,11 +83,8 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: TextPanel
       notify('error', 'The clipboard is empty.');
       return;
     }
-    if (onSend(trimmed)) {
-      notify('success', 'Clipboard sent.');
-    } else {
-      notify('error', 'No device is connected yet.');
-    }
+    setDraft(trimmed.slice(0, MAX_TEXT_LENGTH));
+    notify('success', 'Clipboard text added to the box. Press Send text when you are ready.');
   };
 
   const copyEntry = async (text: string) => {
@@ -156,10 +152,9 @@ export function TextPanel({ disabled, conversation, onSend, onClear }: TextPanel
         <button
           type="button"
           className="btn btn-outline"
-          onClick={() => void pasteAndSend()}
-          disabled={disabled}
+          onClick={() => void pasteFromClipboard()}
         >
-          <ClipboardPaste size={16} aria-hidden /> Paste &amp; send
+          <ClipboardPaste size={16} aria-hidden /> Paste
         </button>
         <button
           type="button"

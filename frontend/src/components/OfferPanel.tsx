@@ -72,6 +72,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
         Incoming transfer requests
         <span className="visually-hidden"> — {offers.length} waiting for your decision</span>
       </h2>
+      <div className="offer-list">
       {offers.map((offer) => {
         const selected = selectedByBatch.get(offer.batchId) ?? new Set(offer.items.map((_, i) => i));
         const sender = offer.senderName ?? 'A device';
@@ -152,6 +153,7 @@ export function OfferPanel({ offers, onAcceptAll, onAcceptSelected, onDecline, c
           </div>
         );
       })}
+      </div>
       {canStreamToDisk && (
         <p className="hint" style={{ marginBottom: 0 }}>
           <HardDrive size={12} aria-hidden style={{ verticalAlign: '-2px', marginRight: 4 }} />

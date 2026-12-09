@@ -42,7 +42,7 @@ export type SignalingErrorCode =
 export type SignalingIncoming =
   | { type: 'room-created'; roomId: string; peerId: string; expiresAt: number; invitationToken: string; deviceNames?: string[] }
   | { type: 'invitation-rotated'; roomId: string; invitationToken: string }
-  | { type: 'room-joined'; roomId: string; peerId: string; peers: string[]; expiresAt: number; deviceNames?: Record<string, string> }
+  | { type: 'room-joined'; roomId: string; peerId: string; ownerPeerId: string; peers: string[]; expiresAt: number; deviceNames?: Record<string, string> }
   | { type: 'peer-joined'; peerId: string; deviceName?: string }
   | { type: 'peer-left'; peerId: string }
   | { type: 'room-ttl'; roomId: string; expiresAt: number }
@@ -105,6 +105,8 @@ export type TransferStatus =
 export type TransferDirection = 'outgoing' | 'incoming';
 
 export interface TransferItem {
+  /** Internal one-shot marker used to replace a declined row on resend. */
+  replacesTransferId?: string;
   transferId: string;
   peerId: string;
   /** Display name of the other device, when known. */

@@ -96,6 +96,7 @@ export function DropZone({
 }: DropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const folderPickerSupported = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype;
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
 
@@ -222,10 +223,11 @@ export function DropZone({
         <button type="button" className="btn btn-sm btn-outline" disabled={disabled} onClick={openPicker}>
           <FileUp size={14} aria-hidden /> Choose files
         </button>
-        <button type="button" className="btn btn-sm btn-outline" disabled={disabled} onClick={openFolderPicker}>
+        <button type="button" className="btn btn-sm btn-outline" disabled={disabled || !folderPickerSupported} onClick={openFolderPicker} title={!folderPickerSupported ? 'Folder picking is not supported by this browser. Choose files or drag a folder into Droply instead.' : undefined}>
           <FolderPlus size={14} aria-hidden /> Choose folder
         </button>
       </div>
+      {!folderPickerSupported && <p className="hint" role="note">This browser cannot choose folders here. Choose files individually or drag a folder into the drop area.</p>}
       <div className="dropzone-toggles" onClick={(event) => event.stopPropagation()}>
         <label className="dropzone-toggle">
           <input

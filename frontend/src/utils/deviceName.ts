@@ -1,11 +1,12 @@
 /**
  * Local device identity. The device name is chosen by the user, stored only
- * in this browser's localStorage and shared with room peers over the
+ * in this tab's sessionStorage and shared with room peers over the
  * encrypted data channel (never with the signaling server).
  */
 import { stripInvisible } from './safeText';
 
 const STORAGE_KEY = 'droply-device-name';
+const LEGACY_STORAGE_KEY = 'droply-device-name';
 export const MAX_DEVICE_NAME_LENGTH = 40;
 
 /**
@@ -20,7 +21,7 @@ export function sanitizeDeviceName(raw: string): string | null {
 
 export function loadDeviceName(): string | null {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = sessionStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     return stored ? sanitizeDeviceName(stored) : null;
   } catch {
     return null; // storage unavailable (private mode, hardened browser)
@@ -29,7 +30,7 @@ export function loadDeviceName(): string | null {
 
 export function saveDeviceName(name: string): void {
   try {
-    localStorage.setItem(STORAGE_KEY, name);
+    sessionStorage.setItem(STORAGE_KEY, name);
   } catch {
     /* storage unavailable — the name still lives in memory */
   }

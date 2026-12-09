@@ -403,7 +403,7 @@ export function BrowserTransferPage() {
           'Sending files TO a device still needs you to pick them - a page cannot read your disk without a user action',
           'Receiving without keeping the file in memory needs showSaveFilePicker, which is Chromium-only today; other browsers offer a download instead',
           'A background tab may be throttled, so a very long transfer is worth leaving in the foreground',
-          'Web Share, clipboard reading and folder picking all have fallback paths rather than working everywhere',
+          'Web Share, clipboard reading and folder picking depend on browser support and permissions',
         ]}
       />
 
@@ -472,7 +472,8 @@ export function DeviceToDevicePage() {
         The <strong>Choose folder</strong> button sends a directory with its structure intact, and the
         receiving side sees the same tree. If you would rather hand over one file than a tree of two
         thousand, tick <strong>Zip before sending</strong> and the batch is compressed on the fly, in a
-        worker, with live progress while you keep using the page.
+        worker, with live progress while you keep using the page. ZIP output is capped at 256 MiB in
+        memory; if the archive would exceed that size, send fewer files or turn ZIP off.
       </p>
 
       <h2>Moving the same thing again</h2>
@@ -513,7 +514,7 @@ export function SendTextPage() {
               name: 'Does Droply read my clipboard?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'Only when you press Paste and send. The browser asks your permission first, and if it is denied the panel tells you and leaves you to paste into the box instead.',
+                text: 'Only when you press Paste. The browser asks your permission first; if direct clipboard access is unavailable, paste into the text box with your keyboard.',
               },
             },
           ],
@@ -527,10 +528,10 @@ export function SendTextPage() {
         A snippet you read on your phone and immediately forget.
       </p>
 
-      <h2>Paste and send</h2>
+      <h2>Paste, then send when ready</h2>
       <p>
-        The panel has a <strong>Paste &amp; send</strong> button that reads the clipboard and sends it in
-        one step. The browser asks for clipboard permission the first time; if you decline, the panel
+        The panel has a <strong>Paste</strong> button that reads the clipboard into the text box. Sending
+        is a separate action. The browser asks for clipboard permission; if direct access is unavailable, the panel
         says so and you can paste into the text box instead. Nothing is read until you press the button.
       </p>
       <p>

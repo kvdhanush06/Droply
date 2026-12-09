@@ -309,7 +309,7 @@ export class SignalingServer {
     if (state.roomId === null || state.peerId === null) return;
     const invitationToken = randomBytes(32).toString('base64url');
     if (!this.rooms.rotateInvitation(state.roomId, state.peerId, invitationToken)) {
-      this.send(state, { type: 'error', code: 'INVITATION_FORBIDDEN', message: 'Only a current room member can rotate its invitation.' });
+      this.send(state, { type: 'error', code: 'INVITATION_FORBIDDEN', message: 'Only the person who created this room can replace its invitation.' });
       return;
     }
     const room = this.rooms.getRoom(state.roomId);
@@ -369,7 +369,7 @@ export class SignalingServer {
     for (const [id, peerName] of room.peers) {
       deviceNames[id] = peerName;
     }
-    this.send(state, { type: 'room-joined', roomId, peerId, peers: existingPeers, deviceNames, expiresAt: room.expiresAt });
+    this.send(state, { type: 'room-joined', roomId, peerId, ownerPeerId: room.ownerPeerId, peers: existingPeers, deviceNames, expiresAt: room.expiresAt });
     for (const otherId of existingPeers) {
       const other = this.byPeer.get(otherId);
       if (other) this.send(other, { type: 'peer-joined', peerId, deviceName: name });

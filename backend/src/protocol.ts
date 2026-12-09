@@ -50,6 +50,7 @@ export interface RoomJoinedMessage {
   type: 'room-joined';
   roomId: string;
   peerId: string;
+  ownerPeerId: string;
   peers: string[];
   deviceNames: Record<string, string>; // peerId -> deviceName (serializable)
   expiresAt: number;

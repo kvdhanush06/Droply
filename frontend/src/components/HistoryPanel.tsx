@@ -10,7 +10,8 @@ import {
   type HistoryEntry,
 } from '../services/history/transferHistory';
 import { formatBytes } from '../utils/format';
-import { deleteHandle, canRepeatFromHandle } from '../services/history/handleStore';
+import { clearHandles, deleteHandle, canRepeatFromHandle } from '../services/history/handleStore';
+import { useToast } from './Toast';
 
 const STATUS_LABEL: Record<HistoryEntry['status'], string> = {
   completed: 'Complete',
@@ -63,6 +64,7 @@ interface HistoryPanelProps {
 }
 
 export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
+  const { notify } = useToast();
   const [entries, setEntries] = useState<HistoryEntry[]>(() => loadHistory());
   const [filter, setFilter] = useState<DirectionFilter>('all');
   const [recording, setRecording] = useState(() => isHistoryEnabled());
@@ -90,8 +92,19 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
   // has to drop its handle too, or the store keeps granting the browser
   // permission to reopen files the user has deleted from their history.
   const clearAll = () => {
-    for (const entry of entries) void deleteHandle(entry.id);
+    void clearHandles().then((ok) => {
+      if (!ok) notify('error', 'Transfer history was cleared, but saved file references could not be removed from this browser.');
+    });
     clearHistory();
+  };
+
+  const toggleRecording = () => {
+    if (recording) {
+      void clearHandles().then((ok) => {
+        if (!ok) notify('error', 'History recording was stopped, but saved file references could not be removed from this browser.');
+      });
+    }
+    setHistoryEnabled(!recording);
   };
 
   return (
@@ -105,7 +118,7 @@ export function HistoryPanel({ onSendAgain }: HistoryPanelProps) {
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            onClick={() => setHistoryEnabled(!recording)}
+            onClick={toggleRecording}
             aria-pressed={recording}
           >
             {recording ? <EyeOff size={14} aria-hidden /> : <History size={14} aria-hidden />}

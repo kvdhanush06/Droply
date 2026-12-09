@@ -79,6 +79,7 @@ export interface TransferEngineEvents {
   onOfferWithdrawn?: (batchId: string) => void;
   /** The peer announced (or changed) its device name via the hello frame. */
   onPeerName?: (name: string | null) => void;
+  onPeerIdentity?: (deviceId: string) => void;
   /** The peer announced its device kind (phone/tablet/laptop/desktop). */
   onPeerKind?: (kind: DeviceKind | null) => void;
   onProtocolMismatch?: (received: number) => void;
@@ -104,6 +105,12 @@ export interface SendOptions {
   zipLevel: 0 | 6;
   /** When set, the batch is password-protected end to end. */
   password: string | null;
+}
+
+export interface InterruptedOffer {
+  entries: OutgoingEntry[];
+  options: SendOptions;
+  transferIds: string[];
 }
 
 export interface IncomingOffer {
@@ -157,6 +164,8 @@ interface IncomingState {
   /** When set, decrypted chunks stream straight to disk instead of RAM. */
   writer: DiskWriter | null;
   memoryReservation: symbol | null;
+  /** Prevent repeated file-end frames/callbacks from finalizing twice. */
+  finalizing: boolean;
 }
 
 let reservedMemoryReceiveBytes = 0;
@@ -276,7 +285,7 @@ export class TransferEngine {
   private readonly pendingWriters = new Map<string, DiskWriter>();
   private readonly auths = new Map<string, PendingAuth>();
   private readonly emitTimes = new Map<string, number>();
-  private readonly queue: { entries: OutgoingEntry[]; options: SendOptions }[] = [];
+  private readonly queue: { entries: OutgoingEntry[]; options: SendOptions; replacesTransferIds?: string[] }[] = [];
   private transferCount = 0;
   /** One speed meter per transfer; sharing a single meter across transfers corrupts every reading. */
   private readonly meters = new Map<string, RollingMeter>();
@@ -294,6 +303,7 @@ export class TransferEngine {
   private readonly batchTombstones = new Set<string>();
   /** transferId -> everything needed to re-offer a failed transfer. */
   private readonly retryable = new Map<string, { entry: OutgoingEntry; options: SendOptions }>();
+  private readonly pendingOfferSources = new Map<string, InterruptedOffer>();
   /** transferId -> original enrollment context for parked-work migration. */
   private readonly streamContext = new Map<string, { entry: OutgoingEntry; options: SendOptions }>();
   private disposed = false;
@@ -318,10 +328,11 @@ export class TransferEngine {
    * serialized per peer, so a second file goes to "waiting" right away and
    * starts streaming as soon as the first one finishes.
    */
-  enqueue(entries: OutgoingEntry[], options: SendOptions): boolean {
+  enqueue(entries: OutgoingEntry[], options: SendOptions, replacesTransferIds?: string | string[]): boolean {
     if (this.disposed || entries.length === 0) return false;
     if (this.queue.length >= MAX_QUEUE_FILES) return false;
-    this.queue.push({ entries, options });
+    const replacements = typeof replacesTransferIds === 'string' ? [replacesTransferIds] : replacesTransferIds;
+    this.queue.push({ entries, options, ...(replacements ? { replacesTransferIds: replacements } : {}) });
     void this.dispatchQueue();
     return true;
   }
@@ -400,7 +411,7 @@ export class TransferEngine {
       while (this.queue.length > 0 && !this.disposed && !this.resuming) {
         if (!this.peer.isChannelOpen()) return;
         const batch = this.queue.shift()!;
-        void this.sendBatch(batch.entries, batch.options);
+        void this.sendBatch(batch.entries, batch.options, batch.replacesTransferIds);
       }
     } finally {
       this.dispatching = false;
@@ -428,7 +439,7 @@ export class TransferEngine {
   }
 
   /** Runs one queued batch through consent + (optional) password + streaming. */
-  private async sendBatch(entries: OutgoingEntry[], options: SendOptions): Promise<void> {
+  private async sendBatch(entries: OutgoingEntry[], options: SendOptions, replacesTransferIds?: string[]): Promise<void> {
     if (this.transferCount >= MAX_TRANSFERS_PER_SESSION) return;
     if (!this.peer.isChannelOpen()) return;
 
@@ -472,17 +483,22 @@ export class TransferEngine {
       item.secure = options.password !== null;
       item.zipped = options.zip;
       item.error = 'Waiting for the receiving device to accept…';
+      const replacesTransferId = replacesTransferIds?.[index];
+      if (replacesTransferId) item.replacesTransferId = replacesTransferId;
       this.consentBatches.set(item.transferId, batchId);
       this.emit(item, true);
       return item;
     });
 
+    this.pendingOfferSources.set(batchId, { entries: items, options: { ...options, zip: false }, transferIds });
     const response = await this.requestOfferDecision(batchId, offer);
+    this.pendingOfferSources.delete(batchId);
     for (const id of transferIds) this.consentBatches.delete(id);
     if (response.decision !== 'accepted') {
-      for (const item of pendingItems) {
+      for (const [index, item] of pendingItems.entries()) {
         item.status = 'cancelled';
         item.error = response.localCancel ? 'Cancelled.' : 'Declined by the receiving device.';
+        if (!response.localCancel) this.rememberRetryable(items[index]!, { ...options, zip: false }, item.transferId);
         this.emit(item, true);
       }
       return;
@@ -777,6 +793,7 @@ export class TransferEngine {
     switch (message.type) {
       case 'hello':
         this.events.onPeerName?.(message.name ? sanitizeDeviceName(message.name) : null);
+        if (message.deviceId) this.events.onPeerIdentity?.(message.deviceId);
         this.events.onPeerKind?.(message.kind ?? null);
         return;
       case 'offer':
@@ -819,6 +836,13 @@ export class TransferEngine {
         this.onRemoteError(message.transferId, message.message);
         return;
     }
+  }
+
+  /** Takes consent-waiting file sources before a room peer is removed. */
+  takePendingOffersForReconnect(): InterruptedOffer[] {
+    const pending = [...this.pendingOfferSources.values()];
+    this.pendingOfferSources.clear();
+    return pending;
   }
 
   private onOffer(message: Extract<ControlMessage, { type: 'offer' }>): void {
@@ -1235,6 +1259,7 @@ export class TransferEngine {
         resumeTimer: null,
         writer: null,
         memoryReservation: null,
+        finalizing: false,
       });
       if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
       this.emit(item, true);
@@ -1272,6 +1297,7 @@ export class TransferEngine {
       resumeTimer: null,
       writer,
       memoryReservation,
+      finalizing: false,
     };
     this.incoming.set(message.transferId, state);
     if (!this.meters.has(message.transferId)) this.meters.set(message.transferId, new RollingMeter());
@@ -1373,8 +1399,9 @@ export class TransferEngine {
 
   private assembleFile(transferId: string, expectedSha256: string): void {
     const state = this.incoming.get(transferId);
-    if (!state || state.item.status !== 'active') return;
+    if (!state || state.item.status !== 'active' || state.finalizing) return;
     if (state.item.bytesTransferred !== state.meta.size || state.chunksReceived !== state.meta.totalChunks) return;
+    state.finalizing = true;
     if (bytesToHex(state.hasher.digest()) !== expectedSha256) {
       this.sendTransferError(transferId, 'File integrity verification failed.');
       this.failIncoming(transferId, 'failed', 'File integrity verification failed.');
@@ -1973,7 +2000,7 @@ export class TransferEngine {
     const record = this.retryable.get(transferId);
     if (!record) return false;
     this.retryable.delete(transferId);
-    return this.enqueue([record.entry], record.options);
+    return this.enqueue([record.entry], record.options, [transferId]);
   }
 
   /** Drops per-transfer bookkeeping (retry record, meter, emit timestamps). */
@@ -2128,7 +2155,7 @@ export class TransferEngine {
     for (const [id] of this.incoming) this.failIncoming(id, 'failed', 'Connection closed.');
     for (const [, pending] of this.offers) {
       window.clearTimeout(pending.timer);
-      pending.resolve({ decision: 'declined' });
+      pending.resolve({ decision: 'declined', localCancel: true });
     }
     for (const [, auth] of this.auths) window.clearTimeout(auth.timer);
     this.outgoing.clear();
@@ -2144,6 +2171,7 @@ export class TransferEngine {
     this.earlyResults.clear();
     this.batchTombstones.clear();
     this.retryable.clear();
+    this.pendingOfferSources.clear();
     this.streamContext.clear();
     this.queue.length = 0;
     this.chunkSource.dispose();

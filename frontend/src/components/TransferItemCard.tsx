@@ -217,14 +217,14 @@ export function TransferItemCard({
             <Play size={14} aria-hidden /> Resume
           </button>
         )}
-        {item.direction === 'outgoing' && item.status === 'failed' && onRetry && (
+        {item.direction === 'outgoing' && (item.status === 'failed' || (item.status === 'cancelled' && item.error === 'Declined by the receiving device.')) && onRetry && (
           <button
             type="button"
             className="btn btn-sm btn-outline"
             onClick={() => onRetry(item.transferId)}
-            aria-label={`Retry transfer of ${item.name}`}
+            aria-label={`Resend transfer of ${item.name}`}
           >
-            <RotateCcw size={14} aria-hidden /> Retry
+            <RotateCcw size={14} aria-hidden /> Resend
           </button>
         )}
         {isTerminal && onDismiss && (

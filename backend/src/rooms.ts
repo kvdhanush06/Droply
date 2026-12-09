@@ -11,6 +11,7 @@ export interface Room {
   lastActivityAt: number;
   expiresAt: number;
   peers: Map<string, string>; // peerId -> deviceName
+  ownerPeerId: string;
   invitationTokenHash: Buffer;
 }
 
@@ -98,6 +99,7 @@ export class RoomManager {
       lastActivityAt: now,
       expiresAt: now + this.ttlMs,
       peers: new Map([[peerId, deviceName]]),
+      ownerPeerId: peerId,
       invitationTokenHash: createHash('sha256').update(invitationToken).digest(),
     };
     this.rooms.set(roomId, room);
@@ -141,10 +143,10 @@ export class RoomManager {
     return 'ok';
   }
 
-  /** Replaces the room invite capability. Any current member may revoke links. */
+  /** Only the peer that created the room may replace its invite capability. */
   rotateInvitation(roomId: string, requesterPeerId: string, invitationToken: string): boolean {
     const room = this.rooms.get(roomId);
-    if (!room || !room.peers.has(requesterPeerId)) return false;
+    if (!room || room.ownerPeerId !== requesterPeerId) return false;
     if (!/^[A-Za-z0-9_-]{43}$/.test(invitationToken)) return false;
     room.invitationTokenHash = createHash('sha256').update(invitationToken).digest();
     this.touch(room);

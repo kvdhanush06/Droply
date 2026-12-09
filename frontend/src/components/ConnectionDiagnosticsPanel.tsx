@@ -57,11 +57,11 @@ export function ConnectionDiagnosticsPanel({
   }
 
   return (
-    <ul className="diag-list">
+    <ul className="diag-list" aria-label="Connection status by device">
       {peers.map((peer) => (
-        <li key={peer.peerId}>
-          <strong>{peer.name ?? `Device ${shortPeerId(peer.peerId)}`}</strong>{' '}
-          <span className="hint">
+        <li key={peer.peerId} className="diag-row">
+          <strong className="diag-peer-name">{peer.name ?? `Device ${shortPeerId(peer.peerId)}`}</strong>
+          <span className="hint diag-peer-state">
             {diagnosticsByPeerId[peer.peerId]
               ? describeConnectionDiagnostics(diagnosticsByPeerId[peer.peerId]!)
               : 'collecting…'}

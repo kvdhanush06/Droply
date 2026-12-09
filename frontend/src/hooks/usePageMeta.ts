@@ -9,6 +9,8 @@ export interface PageMeta {
   path?: string;
   /** JSON-LD object describing the page, if any. */
   structuredData?: Record<string, unknown>;
+  /** Keep private application routes out of search indexes. */
+  noIndex?: boolean;
 }
 
 const upsertMeta = (selector: string, attr: 'name' | 'property', key: string, content: string): void => {
@@ -22,7 +24,7 @@ const upsertMeta = (selector: string, attr: 'name' | 'property', key: string, co
 };
 
 /** Keeps document metadata aligned with the active client-side route. */
-export function usePageMeta({ title, description, path = '/', structuredData }: PageMeta): void {
+export function usePageMeta({ title, description, path = '/', structuredData, noIndex = false }: PageMeta): void {
   useEffect(() => {
     const fullTitle = path === '/' ? title : `${title} · Droply`;
     document.title = fullTitle;
@@ -32,6 +34,7 @@ export function usePageMeta({ title, description, path = '/', structuredData }: 
     upsertMeta('meta[property="og:url"]', 'property', 'og:url', `${SITE_ORIGIN}${path}`);
     upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', fullTitle);
     upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', description);
+    upsertMeta('meta[name="robots"]', 'name', 'robots', noIndex ? 'noindex,nofollow,noarchive' : 'index,follow');
 
     let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonical) {
@@ -52,5 +55,5 @@ export function usePageMeta({ title, description, path = '/', structuredData }: 
     }
 
     return () => document.getElementById(scriptId)?.remove();
-  }, [title, description, path, structuredData]);
+  }, [title, description, path, structuredData, noIndex]);
 }

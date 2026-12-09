@@ -16,6 +16,7 @@ import {
   releaseDownloadMemory,
   TransferEngine,
   type IncomingOffer,
+  type InterruptedOffer,
   type OutgoingEntry,
   type SendOptions,
 } from '../transfer/fileTransfer';
@@ -24,6 +25,7 @@ import { serializeControl, PROTOCOL_VERSION } from '../transfer/protocol';
 import { DEFAULT_CONCURRENT_TRANSFERS, MAX_CONCURRENT_TRANSFERS } from '../transfer/constants';
 import { loadDeviceName, sanitizeDeviceName, saveDeviceName } from '../../utils/deviceName';
 import { detectDeviceKind } from '../../utils/deviceKind';
+import { loadDeviceIdentity } from '../../utils/deviceIdentity';
 import type { DeviceKind } from '../transfer/protocol';
 import { appendHistory, isHistoryEnabled, type HistoryEntry } from '../history/transferHistory';
 import { getHandle, putHandle } from '../history/handleStore';
@@ -34,6 +36,7 @@ export interface RoomSnapshot {
   roomId: string | null;
   invitationToken: string | null;
   selfPeerId: string | null;
+  ownerPeerId: string | null;
   /** This device's display name; required before creating or joining a room. */
   deviceName: string | null;
   peers: PeerInfo[];
@@ -72,6 +75,7 @@ interface PeerBundle {
   polite: boolean;
   /** Device name announced by the peer over the data channel. */
   peerName: string | null;
+  peerIdentity: string | null;
   /** Device kind announced by the peer (UI iconography only). */
   peerKind: DeviceKind | null;
   /** Parked batches waiting to be re-offered on a fresh link. */
@@ -92,6 +96,7 @@ const INITIAL_SNAPSHOT: RoomSnapshot = {
   roomId: null,
   invitationToken: null,
   selfPeerId: null,
+  ownerPeerId: null,
   deviceName: loadDeviceName(),
   peers: [],
   transfers: [],
@@ -121,6 +126,8 @@ export class RoomSession {
   private readonly signalingUrl: string;
   private readonly iceServers: IceServerConfig[];
   private readonly peers = new Map<string, PeerBundle>();
+  private readonly deviceIdentity = loadDeviceIdentity();
+  private readonly interruptedOffers = new Map<string, InterruptedOffer[]>();
   private readonly listeners = new Set<Listener>();
   private disposed = false;
   private snapshot: RoomSnapshot = INITIAL_SNAPSHOT;
@@ -248,7 +255,7 @@ export class RoomSession {
     for (const bundle of this.connectedPeers()) {
       try {
         bundle.connection.sendText(
-          serializeControl({ type: 'hello', protocol: PROTOCOL_VERSION, name, kind: detectDeviceKind() }),
+          serializeControl({ type: 'hello', protocol: PROTOCOL_VERSION, name, kind: detectDeviceKind(), deviceId: this.deviceIdentity }),
         );
       } catch {
         /* channel racing to close */
@@ -332,6 +339,7 @@ export class RoomSession {
           roomId: message.roomId,
           invitationToken: message.invitationToken,
           selfPeerId: message.peerId,
+          ownerPeerId: message.peerId,
           expiresAt: message.expiresAt || null,
           deviceNamesInRoom: message.deviceNames ? { [message.peerId]: message.deviceNames[0] || 'Unknown Device' } : {},
           nameConflictError: null,
@@ -362,6 +370,7 @@ export class RoomSession {
           status: 'connecting-peers',
           roomId: message.roomId,
           selfPeerId: message.peerId,
+          ownerPeerId: message.ownerPeerId,
           expiresAt: message.expiresAt || null,
           deviceNamesInRoom: message.deviceNames || {},
           nameConflictError: null,
@@ -395,6 +404,7 @@ export class RoomSession {
       }
 
       case 'peer-left':
+        this.retainInterruptedOffers(message.peerId);
         this.removePeer(message.peerId);
         return;
 
@@ -455,6 +465,7 @@ export class RoomSession {
     bundle.state = 'new';
     bundle.polite = polite;
     bundle.peerName = null;
+    bundle.peerIdentity = null;
     bundle.peerKind = null;
     bundle.pendingBatches = [];
 
@@ -482,6 +493,7 @@ export class RoomSession {
               protocol: PROTOCOL_VERSION,
               ...(this.snapshot.deviceName ? { name: this.snapshot.deviceName } : {}),
               kind: detectDeviceKind(),
+              deviceId: this.deviceIdentity,
             }),
           );
         } catch {
@@ -519,6 +531,10 @@ export class RoomSession {
       onPeerName: (name) => {
         bundle.peerName = name;
         this.refreshPeers();
+      },
+      onPeerIdentity: (deviceId) => {
+        bundle.peerIdentity = deviceId;
+        this.resumeInterruptedOffers(bundle, deviceId);
       },
       onPeerKind: (kind) => {
         bundle.peerKind = kind;
@@ -599,6 +615,29 @@ export class RoomSession {
     this.clearOffersForPeer(peerId);
     this.refreshPeers();
     this.updateAggregateStatus();
+  }
+
+  /** Keep only unresolved offers for the exact tab identity that disconnected. */
+  private retainInterruptedOffers(peerId: string): void {
+    const bundle = this.peers.get(peerId);
+    if (!bundle?.peerIdentity || !this.snapshot.roomId) return;
+    const pending = bundle.engine.takePendingOffersForReconnect();
+    if (pending.length === 0) return;
+    const key = `${this.snapshot.roomId}:${bundle.peerIdentity}`;
+    const stored = this.interruptedOffers.get(key) ?? [];
+    stored.push(...pending);
+    this.interruptedOffers.set(key, stored.slice(-64));
+  }
+
+  /** Reissue old consent requests only when the same browser tab rejoins. */
+  private resumeInterruptedOffers(bundle: PeerBundle, deviceId: string): void {
+    if (!bundle.connection.isChannelOpen() || !this.snapshot.roomId) return;
+    const key = `${this.snapshot.roomId}:${deviceId}`;
+    const pending = this.interruptedOffers.get(key);
+    if (!pending?.length) return;
+    const remaining = pending.filter((offer) => !bundle.engine.enqueue(offer.entries, offer.options, offer.transferIds));
+    if (remaining.length === 0) this.interruptedOffers.delete(key);
+    else this.interruptedOffers.set(key, remaining);
   }
 
   private teardownPeers(): void {
@@ -830,13 +869,15 @@ export class RoomSession {
   }
 
   /**
-   * Re-offers a failed outgoing transfer to its original peer as a new batch.
+   * Re-offers a failed or peer-declined outgoing transfer to its original peer as a new batch.
    * Returns false when the item cannot be retried (unknown, not failed, or
    * the peer is gone).
    */
   retryTransfer(transferId: string): boolean {
     const item = this.snapshot.transfers.find((transfer) => transfer.transferId === transferId);
-    if (!item || item.direction !== 'outgoing' || item.status !== 'failed') return false;
+    const retryableStatus = item?.status === 'failed' ||
+      (item?.status === 'cancelled' && item.error === 'Declined by the receiving device.');
+    if (!item || item.direction !== 'outgoing' || !retryableStatus) return false;
     const bundle = this.peers.get(item.peerId);
     if (!bundle) return false;
     return bundle.engine.retryTransfer(transferId);
@@ -1062,7 +1103,11 @@ export class RoomSession {
   }
 
   private onTransferUpdate(peerId: string, item: TransferItem): void {
-    const withPeer: TransferItem = { ...item, peerId, peerName: this.peers.get(peerId)?.peerName ?? item.peerName };
+    const { replacesTransferId, ...visibleItem } = item;
+    const withPeer: TransferItem = { ...visibleItem, peerId, peerName: this.peers.get(peerId)?.peerName ?? item.peerName };
+    if (replacesTransferId) {
+      this.setSnapshot({ transfers: this.snapshot.transfers.filter((transfer) => transfer.transferId !== replacesTransferId) });
+    }
     const existing = this.snapshot.transfers.findIndex((transfer) => transfer.transferId === withPeer.transferId);
     const previous = existing >= 0 ? this.snapshot.transfers[existing] : undefined;
     let transfers: TransferItem[];
@@ -1173,6 +1218,7 @@ export class RoomSession {
     this.pendingInitial = null;
     this.rejoining = false;
     this.migratingBatches = [];
+    this.interruptedOffers.clear();
     for (const item of this.snapshot.transfers) {
       if (item.downloadUrl) {
         URL.revokeObjectURL(item.downloadUrl);

@@ -95,7 +95,7 @@ export interface FileMeta {
 export type OfferDecision = 'accepted' | 'declined';
 
 export type ControlMessage =
-  | { type: 'hello'; protocol: number; name?: string; kind?: DeviceKind }
+  | { type: 'hello'; protocol: number; name?: string; kind?: DeviceKind; deviceId?: string }
   | { type: 'offer'; batchId: string; secure: boolean; items: FileMeta[] }
   | { type: 'offer-response'; batchId: string; decision: OfferDecision; items?: number[]; withdrawn?: boolean }
   | { type: 'auth-challenge'; batchId: string; salt: number[]; iterations: number }
@@ -151,6 +151,8 @@ export const controlMessageSchema = z.discriminatedUnion('type', [
       name: z.string().max(MAX_DEVICE_NAME_LENGTH * 2).optional(),
       /** Self-declared device kind, used only for UI iconography. */
       kind: z.enum(['phone', 'tablet', 'laptop', 'desktop']).optional(),
+      /** Tab-scoped continuity hint; it is not an authentication credential. */
+      deviceId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
     })
     .strict(),
   z
