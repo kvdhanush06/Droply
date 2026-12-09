@@ -95,7 +95,8 @@ export function PasswordDialog({ fileCount, onConfirm, onCancel }: PasswordDialo
         </h2>
         <p id="password-dialog-description" className="hint" style={{ marginTop: 0 }}>
           The receiving device must enter the same password to unlock {fileCount === 1 ? 'the file' : `the ${fileCount} files`}.
-          The password never leaves your devices.
+          The password never leaves your devices. Use a long, unique, randomly generated passphrase; a captured
+          password handshake can be guessed offline, so short or reused passwords are unsafe.
         </p>
         <form onSubmit={handleSubmit} className="password-form">
           <label className="label" htmlFor="transfer-password">

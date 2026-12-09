@@ -13,12 +13,10 @@
     "build": "npm run build -w frontend && npm run build -w backend",
     "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend",
     "start": "npm run start -w backend",
-    "icons": "node scripts/generate-icons.mjs",
-    "benchmark": "node scripts/benchmark.mjs"
+    "icons": "node scripts/generate-icons.mjs"
   },
   "devDependencies": {
-    "concurrently": "^10.0.6",
-    "playwright": "^1.63.0"
+    "concurrently": "^10.0.6"
   },
   "engines": {
     "node": ">=20"

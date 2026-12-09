@@ -244,6 +244,11 @@ export function NoUploadPage() {
         is decrypted. This is worth doing when the two devices are connected over a network you do not
         control even if you trust the room.
       </p>
+      <p role="note">
+        <strong>Password limitation:</strong> this challenge/response can be checked offline by someone
+        who records the handshake. Use a long, unique, randomly generated passphrase; never reuse a short
+        or guessable password. The current protocol does not use a password-authenticated key exchange.
+      </p>
 
       <h2>Things this does not solve</h2>
       <Cons
