@@ -1,0 +1,11 @@
+# Droply
+
+> Browser-based peer-to-peer file and text transfer. Files move directly between devices over an encrypted WebRTC connection. Payloads are not uploaded to Droply storage; signaling and network metadata are still processed.
+
+## Important pages
+
+- [Home](https://droply.allkvd.dev/)
+- [About Droply](https://droply.allkvd.dev/about)
+- [How peer-to-peer transfer works](https://droply.allkvd.dev/how-peer-to-peer-transfer-works)
+- [Privacy](https://droply.allkvd.dev/privacy)
+- [Terms](https://droply.allkvd.dev/terms)

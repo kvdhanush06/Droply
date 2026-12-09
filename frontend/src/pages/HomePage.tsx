@@ -33,15 +33,25 @@ export function HomePage() {
     path: '/',
     structuredData: {
       '@context': 'https://schema.org',
-      '@type': 'WebApplication',
-      name: 'Droply',
-      url: 'https://droply.allkvd.dev/',
-      applicationCategory: 'UtilitiesApplication',
-      operatingSystem: 'Any',
-      browserRequirements: 'Requires JavaScript and WebRTC data channels',
-      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-      description:
-        'Browser-based peer-to-peer file and text transfer. Files move directly between devices over an encrypted WebRTC connection.',
+      '@graph': [
+        {
+          '@type': 'SoftwareApplication',
+          name: 'Droply',
+          url: 'https://droply.allkvd.dev/',
+          applicationCategory: 'UtilitiesApplication',
+          operatingSystem: 'Web',
+          publisher: { '@id': 'https://droply.allkvd.dev/#organization' },
+          description:
+            'Browser-based peer-to-peer file and text transfer. Files move directly between devices over an encrypted WebRTC connection.',
+        },
+        {
+          '@type': 'Organization',
+          '@id': 'https://droply.allkvd.dev/#organization',
+          name: 'AllKVD',
+          url: 'https://allkvd.dev/',
+          logo: 'https://droply.allkvd.dev/apple-touch-icon.png',
+        },
+      ],
     },
   });
 
