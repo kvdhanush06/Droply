@@ -998,7 +998,13 @@ html.dark .message-text .tok-string {
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-3);
+}
+
+.app-footer-copy {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .app-footer nav {

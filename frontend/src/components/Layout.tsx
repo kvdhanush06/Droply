@@ -27,8 +27,11 @@ export function Layout({ children }: { children: ReactNode }) {
       </main>
       <footer className="app-footer">
         <div className="container app-footer-inner">
-          <span>Files move between devices over WebRTC — Droply does not store transfer payloads.</span>
-          <nav aria-label="Footer">
+          <div className="app-footer-copy">
+            <span>Files move between devices over WebRTC. Droply does not store transfer payloads.</span>
+            <span>Built by Venkata Dhanush Kakarlamudi · <a href="https://allkvd.dev/">AllKVD</a> · <a href="mailto:admin@allkvd.dev">admin@allkvd.dev</a></span>
+          </div>
+          <nav aria-label="Footer links">
             <Link to="/about">About</Link>
             <Link to="/privacy">Privacy</Link>
             <Link to="/terms">Terms</Link>

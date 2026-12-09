@@ -64,6 +64,9 @@ MIT. See the LICENSE file.
 
 ## Creator
 
+- Built and published by Venkata Dhanush Kakarlamudi, publishing products as AllKVD (an individual, not a company).
+- Email: [admin@allkvd.dev](mailto:admin@allkvd.dev)
+- Website: [allkvd.dev](https://allkvd.dev/)
 - GitHub: [kvdhanush06](https://github.com/kvdhanush06)
 - Personal portfolio: [portfolio.allkvd.dev](https://portfolio.allkvd.dev/)
 - AllKVD landing page: [allkvd.dev](https://allkvd.dev/)
