@@ -6,13 +6,9 @@ Droply transfers files, folders, and text directly between devices using WebRTC.
 
 ## Main Features
 
-- Send one or multiple files, folders, and text between paired devices.
+- Built a browser-based transfer tool for files, folders, and text using WebRTC DataChannels, with WebSocket signaling and configured TURN connectivity for networks that require a relay.
+- Added receiver consent, optional password-protected encryption, **16 KiB chunks**, supported reconnection recovery, and SHA-256 file-integrity verification.
 - Pair devices with room codes, shareable links, QR codes, or the native share action.
-- Review and accept incoming transfer offers before receiving files.
-- Optionally protect transfers with a password and end-to-end encryption.
-- Resume supported transfers after temporary connection interruptions, with **16 KiB chunked streaming** and progress details.
-- Verify completed file transfers with SHA-256 integrity checks.
-- Send files directly over a WebRTC DataChannel; use a configured TURN service when direct connectivity is unavailable.
 
 ## Project Layout
 
